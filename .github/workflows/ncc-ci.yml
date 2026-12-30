@@ -1,0 +1,55 @@
+name: NCC – Build und Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncc-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python 3.12 / Alpine / AMD64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Quellcode auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Add-on-Container bauen
+        run: docker build --pull --tag ncc-ci:local ./ncc
+
+      - name: Automatisierte Tests (ohne Laufwerke)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            -v "$GITHUB_WORKSPACE/ncc/tests:/opt/ncc/tests:ro" \
+            -e PYTHONPATH=/opt/ncc --entrypoint python3 ncc-ci:local \
+            -m unittest discover -s /opt/ncc/tests -v 2>&1 | tee .ci/TESTERGEBNIS.txt
+
+      - name: Echter smartctl-Syntax-Test ohne Laufwerke
+        run: |
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            --entrypoint python3 ncc-ci:local -c 'from smart import Runner; r=Runner(); print(r.version()); r.preflight(30, True); print("SMART-Syntax-Selbsttest bestanden.")'
+
+      - name: Installationspaket erstellen
+        run: python3 scripts/package.py --test-log .ci/TESTERGEBNIS.txt
+
+      - name: ZIP zur manuellen Installation bereitstellen
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: dist/NCC_*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
