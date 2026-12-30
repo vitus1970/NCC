@@ -157,7 +157,7 @@ class CommandTests(unittest.TestCase):
 
 class SchedulerTests(unittest.TestCase):
     def setUp(self):
-        self.now=monotonic()
+        self.now=int(monotonic())  # exact synthetic whole-second clock for interval assertions
         self.inventory=inv(P,Q)
         self.mount_records=[]
         self.records=[]
@@ -165,13 +165,14 @@ class SchedulerTests(unittest.TestCase):
         self.mount=MountWorker(self.cfg,FakeBackend(),lambda:self.inventory,self.mount_records.append,lambda:self.now)
         assert self.mount.start()
         self.runner=Mock()
+        self.io_reader=Mock(return_value=(0,)*17)
         self.runner.run.return_value=Reading("active_idle","ok",VALUES,detail="admin secret")
         self.patch=patch("smart_worker.LinuxBackend.selected_path",return_value=Path("/dev/sda"))
         self.patch.start()
         self.addCleanup(self.patch.stop)
     def make(self,cfg=None):
         w=Worker(cfg or self.cfg,self.runner,lambda:self.inventory,lambda:self.mount_records[-1],
-                 lambda d:self.records.append(json.loads(json.dumps(d))),lambda:self.now)
+                 lambda d:self.records.append(json.loads(json.dumps(d))),lambda:self.now,io_reader=self.io_reader)
         w.start()
         return w
     def advance(self,seconds):
@@ -220,6 +221,62 @@ class SchedulerTests(unittest.TestCase):
         self.advance(7200);w.tick()
         self.assertEqual([x.args[0] for x in self.runner.run.call_args_list[-2:]],["power","power"])
         self.assertEqual(w.roles["source"]["timer_state"],"applied")
+    def test_passive_between_power_queries(self):
+        def command(op,*_):
+            if op=="timer":return Reading("active_idle",timer_ok=True)
+            return Reading("active_idle","ok",VALUES)
+        self.runner.run.side_effect=command
+        w=self.make(replace(CFG,standby_timer_enabled=True));w.tick()
+        self.assertEqual(self.runner.run.call_count,4)
+        self.assertEqual(w.roles["backup"]["block_io"]["scope"],"timer")
+        self.advance(1800);w.tick()
+        self.assertEqual(self.runner.run.call_count,4)
+        self.assertEqual(w.roles["backup"]["block_io"]["quiet_seconds"],1800)
+        self.assertEqual(w.roles["backup"]["standby_observation"],"waiting")
+        self.advance(5400);w.tick()
+        self.assertEqual(self.runner.run.call_count,6)
+        self.assertEqual(w.roles["backup"]["standby_observation"],"active_after_target")
+        self.runner.run.side_effect=lambda *_:Reading("standby")
+        self.advance(7200);w.tick()
+        self.assertEqual(w.roles["backup"]["standby_observation"],"standby_reported")
+
+    def test_passive_failure_does_not_add_ata_queries(self):
+        self.io_reader.side_effect=OSError("test")
+        w=self.make();w.tick()
+        self.assertEqual(w.roles["backup"]["block_io"]["state"],"unknown")
+        self.advance(1800);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+
+    def test_passive_while_ata_blocked(self):
+        self.runner.run.return_value=Reading("unsupported")
+        w=self.make();w.tick()
+        self.advance(1800);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+        self.assertEqual(w.roles["backup"]["block_io"]["state"],"observed")
+
+    def test_io_admin_only_and_cached(self):
+        w=self.make();w.tick()
+        self.advance(1800);w.tick()
+        m=Monitor(CFG,lambda:self.inventory,lambda:self.mount_records[-1],lambda:self.records[-1])
+        with patch("status.monotonic",return_value=self.now):
+            m.refresh(force=True)
+            public=m.view()
+            admin=m.view(True)
+            self.assertNotIn("block_io",public["roles"][0])
+            self.assertIn("standby_observation",public["roles"][0])
+            self.assertEqual(admin["roles"][0]["block_io"]["reads"],0)
+            self.assertIn("Passive Block-I/O-Diagnose",render(admin,True).decode())
+            self.assertNotIn("Passive Block-I/O-Diagnose",render(public,False).decode())
+            self.assertFalse(admin["reads"]);self.assertFalse(admin["writes"])
+        self.assertEqual(self.runner.run.call_count,2)
+
+    def test_stale_io_cache(self):
+        w=self.make();w.tick()
+        r=self.records[-1]
+        r["roles"]["backup"]["block_io"]["sample_mono"]=self.now-7200
+        state,roles=checked_smart(r,CFG,match_pair(P.uuid,Q.uuid,self.inventory),"mounted",self.now,admin=True)
+        self.assertEqual((state,roles["backup"]["block_io"]["state"]),("monitoring","unknown"))
+
     def test_timer_never_on_sleeping_disk(self):
         self.runner.run.return_value=Reading("standby")
         w=self.make(replace(CFG,standby_timer_enabled=True));w.tick()

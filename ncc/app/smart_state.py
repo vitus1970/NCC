@@ -12,7 +12,7 @@ def read_smart():
 def write_smart(data):
     write_state(data,SMART_PATH)
 
-def checked_smart(record,config,matches,mount_status,now):
+def checked_smart(record,config,matches,mount_status,now,*,admin=False):
     if not config.smart_enabled or not config.mount_enabled:
         return "disabled",{}
     if mount_status != "mounted":
@@ -46,11 +46,23 @@ def checked_smart(record,config,matches,mount_status,now):
             level="stale"
         vals=row.get("values")
         vals=vals if isinstance(vals,dict) else {}
+        observed=row.get("standby_observation","unknown")
+        if power=="unknown" or observed not in (
+                "standby_reported","timer_not_applied","waiting","activity","active_after_target"):
+            observed="unknown"
         out[role]={"power":POWER_LABELS.get(power,"Unbekannt"),"power_state":power if power in POWER_LABELS else "unknown",
                    "smart":SMART_LABELS.get(level,"Nicht bestätigt"),"smart_level":level if level in SMART_LABELS else "unknown",
                    "smart_values":{k:number(vals.get(k)) for k in METRICS},
                    "smart_at":row.get("smart_at"),"smart_attempt_at":row.get("smart_attempt_at"),
                    "power_at":row.get("power_at"),"smart_stale":stale and row.get("smart_mono") is not None,
                    "timer_state":row.get("timer_state","disabled"),"timer_at":row.get("timer_at"),
-                   "smart_blocked":row.get("blocked") is True}
+                   "smart_blocked":row.get("blocked") is True,
+                   "standby_observation":observed}
+        if admin:
+            io=row.get("block_io")
+            if (not isinstance(io,dict) or not fresh(io.get("sample_mono"),now,
+                    min(config.scan_interval_minutes,config.power_interval_minutes,30)*60+180)):
+                io={"state":"unknown"}
+            # Root-owned, already device-bound and freshness-checked; admin only.
+            out[role]["block_io"]=io
     return state,out

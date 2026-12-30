@@ -1,16 +1,43 @@
 # NCC – NAS Control Center
 
-Privates Entwicklungsrepository für ein schlankes NAS-Add-on für Home Assistant OS
-auf dem Raspberry Pi 5. Aktueller Ausgangsstand: **0.3.1** (Hardware-Testversion).
+Öffentliches Entwicklungsrepository für ein schlankes NAS-Add-on für Home Assistant OS
+auf dem Raspberry Pi 5. Aktueller Stand: **0.3.2** (Hardware-Testversion).
 Die Versionsnummer des Add-ons wird in [ncc/config.yaml](ncc/config.yaml) gepflegt.
 
 ## Stand und Sicherheit
 
 - Zwei separat lesbare, per USB angeschlossene EXT4-Datenträger (Produktiv-HDD und Backup-HDD).
 - Bestätigte, private Nur-Lese-Mounts, freier Speicherplatz und getrennte SMART-/Power-Überwachung.
+- Passive Block-I/O-Zähler und Standby-Beobachtung ohne zusätzliche Festplattenkommandos.
 - SMB, FTP, Backup-Läufe und eine produktive Schreibfreigabe sind noch nicht implementiert.
 - Der Betrieb bleibt lokal; GitHub wird ausschließlich für Entwicklung, Tests und Bereitstellung verwendet.
-- Keine automatische Installation auf dem Raspberry Pi. Hardwaretests und Freigabe bleiben manuell.
+- Installation und Updates über den Home-Assistant-App-/Add-on-Store; Hardwaretests und Update-Freigabe bleiben manuell.
+
+## Installation und Updates über Home Assistant
+
+[Repository zu Home Assistant hinzufügen](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fvitus1970%2FNCC)
+
+Oder in **Einstellungen → Add-ons/Apps → Add-on-Store/App-Store → ⋮ → Repositories**
+die folgende Adresse hinzufügen:
+
+```
+https://github.com/vitus1970/NCC
+```
+
+Der Supervisor lädt den Standardbranch und baut das Add-on auf dem Raspberry Pi
+direkt aus dem Dockerfile. Kein GitHub-Konto oder Token im Add-on erforderlich.
+Die Version im Store entspricht `ncc/config.yaml` des ausgewählten Branches.
+Updates werden nach dessen Aktualisierung im Store angeboten. Automatische Updates
+während des Hardwaretests deaktiviert lassen.
+
+**Wechsel von der lokalen Installation:** einmalig eine neue App installieren,
+UUIDs, Blockgeräte und Optionen aus der alten App lokal übertragen. Die lokale NCC
+vorher stoppen und Autostart deaktivieren. Niemals beide Instanzen gleichzeitig
+betreiben. Schutzmodus eingeschaltet lassen. Details: [ncc/DOCS.md](ncc/DOCS.md).
+
+Die GitHub-Installation überträgt keine NCC-Nutzdaten, Diagnose-JSONs oder
+Laufwerksinhalte an GitHub. Eine Internetverbindung ist zum Herunterladen und
+Bauen von Updates erforderlich, nicht für den laufenden NAS-Diagnosebetrieb.
 
 ## Entwicklung
 
@@ -29,7 +56,7 @@ Lokaler Test (Python 3.12 unter Linux empfohlen):
 python3 -m unittest discover -s ncc/tests -v
 ```
 
-Der geplante CI-Workflow baut das Add-on-Image für AMD64, führt die Tests im Image
+Der CI-Workflow baut das Add-on-Image für AMD64, führt die Tests im Image
 aus, prüft die Syntax der installierten smartctl-Version ohne Geräteargument und
 erzeugt bei Erfolg ein manuell herunterladbares ZIP-Build-Artefakt.
 Ein CI-Erfolg ist kein Ersatz für den HAOS-/ARM64-Hardwaretest.
@@ -38,10 +65,6 @@ Neue Entwicklungen erfolgen auf Arbeitsbranches mit Pull Request, Prüfung und
 Versionshistorie. Die Version auf main wird erst nach Prüfung der Änderungen aktualisiert.
 Für die Hardwaretestphase kann das ZIP im Actions-Bereich bei erfolgreichem Lauf
 heruntergeladen werden; siehe [START_HIER.txt](START_HIER.txt).
-
-Die Repository-Struktur ist für ein späteres HA-Add-on-Repository vorbereitet.
-Da das Repository privat ist, muss der sichere Zugriff des Supervisors separat
-geklärt werden. Bis dahin wird wie bisher das lokale Add-on manuell aktualisiert.
 
 Keine echten Diagnosedateien, Zugangsdaten, Festplatteninhalte, Benutzerkonten
 oder sonstige private Gerätedaten in diesem Repository speichern.

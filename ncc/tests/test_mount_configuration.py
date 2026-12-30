@@ -33,6 +33,12 @@ class ProfileTests(unittest.TestCase):
     def test_enforced_local_profile(self):
         with patch("pathlib.Path.read_text",return_value="local_ncc (enforce)\n"):
             require_mount_profile()
+    def test_enforced_repository_profile(self):
+        # The Supervisor derives an installed app ID from the repository.
+        # The same confined profile check works for a repository app.
+        with patch("pathlib.Path.read_text",return_value="1a2b3c4d_ncc (enforce)\n"):
+            require_mount_profile()
+
     def test_profile_unconfined_rejected(self):
         for val in ("unconfined","docker-default (enforce)","local_ncc (complain)"):
             with self.subTest(val=val),patch("pathlib.Path.read_text",return_value=val),self.assertRaises(RuntimeError):

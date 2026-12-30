@@ -1,3 +1,13 @@
+# 0.3.2 – 30.12.2026
+- Passive Block-I/O-Diagnose: Geräteidentität, Messbasis, Lese-/Schreibdaten,
+  Flush/Discard, laufende I/O und konservative Inaktivitätsdauer.
+- Neue Messbasis nach Timer-ACK; keine falschen Nullwerte bei Reset oder fehlenden Zählern.
+- Standby-Antwort separat von Timer-ACK und passivem I/O-Fenster; Admin-Details,
+  kompakter Benutzerstatus. Unveränderte ATA-/SMART-/Kapazitätsintervalle.
+- Keine erzwungenen Standby-Befehle, keine zusätzlichen Capabilities, keine Dateifreigaben.
+- GitHub-Repository-Installation dokumentiert, private Testlabels neutralisiert.
+- 194 automatisierte Tests erfolgreich; HAOS/ARM64-Hardwaretest noch offen.
+
 # 0.3.1 – 30.12.2026
 - Fehlerkorrektur: dokumentierte smartctl-Langoption --json=o statt -j=o;
   potenzielle Ursache der identischen Exitcode-1-Fehler beider HDDs.

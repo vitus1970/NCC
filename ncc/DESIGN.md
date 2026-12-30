@@ -95,3 +95,16 @@ Der vorangehende Selbsttest bewertet nur die Kommandozeilenargumente mit --help
 ohne Gerät; erfolgreiche Syntax bedeutet nicht, dass die USB-Bridge ATA unterstützt.
 Bei Abfragefehler werden smartctl-Meldungen begrenzt und nur in der Administration
 angezeigt; keine Erweiterung der Hardwareberechtigungen oder Fallback-Kommandos.
+
+## 0.3.2 – Passive Block-I/O-Diagnose
+
+Zusätzliche, rein lesende Kernel-Metadatenabfrage im vorhandenen SMART-Worker.
+Keine neue Hardwareberechtigung, kein Netzwerk, kein ATA-Kommando. Die
+validierte Gerätegeneration (dev und diskseq) wird vor und nach dem begrenzten
+Lesen geprüft. Der Tracker hält nur die Basismessung und letzte Stichprobe im
+Arbeitsspeicher. Unvollständige Zähler oder Reset verwerfen die Basis, statt
+Nullaktivität zu behaupten. Timer-ACK setzt eine neue Basis; normale I/O und
+Spindelzustand sind unabhängig. Der Vergleich benutzt das vor einer
+ATA-Abfrage erfasste I/O-Fenster; Standby-Beobachtung bleibt eine historische
+Antwort mit Power-Messzeit. Öffentlich nur ausgewählte Zustandsinformationen.
+Die Diagnose hat keinen Einfluss auf Schreibfreigaben oder die Befehlsplanung.

@@ -39,6 +39,36 @@ def kv(label, value, raw=False) -> str:
     return f'<div class="kv"><span>{e(label)}</span><span>{value if raw else e(value)}</span></div>'
 
 
+STANDBY_OBSERVATIONS = {
+    "standby_reported": ("Standby gemeldet", "ok"),
+    "timer_not_applied": ("Kein Timer bestätigt", "warn"),
+    "waiting": ("Standby noch nicht bestätigt", "warn"),
+    "activity": ("Aktiv / Block-I/O beobachtet", "warn"),
+    "active_after_target": ("Aktiv trotz ruhigem Block-I/O-Fenster", "warn"),
+    "unknown": ("Nicht bestätigt", "warn"),
+}
+
+
+def block_io_details(io):
+    state=io.get("state")
+    extra='<h3 style="margin-top:16px">Passive Block-I/O-Diagnose</h3>'
+    if state not in ("baseline","observed"):
+        return extra + '<p class="muted">Kernel-Zähler nicht verfügbar oder veraltet.</p>'
+    extra += kv("Messzeit",timestamp(io.get("sample_at")))
+    extra += kv("Bezugszeit",timestamp(io.get("baseline_at")))
+    extra += kv("Bezug","Seit bestätigtem Timer-Befehl" if io.get("scope")=="timer" else "Seit neuer Messbasis")
+    if state=="baseline":
+        return extra + '<p class="muted">Messbasis erfasst; noch kein Vergleichsintervall.</p>'
+    extra += kv("Lesevorgänge / Datenmenge",f'{io["reads"]} / {capacity(io["read_bytes"])}')
+    extra += kv("Schreibvorgänge / Datenmenge",f'{io["writes"]} / {capacity(io["written_bytes"])}')
+    extra += kv("Flush- / Discard-Vorgänge",f'{io["flushes"]} / {io["discards"]}')
+    extra += kv("Laufende I/O",io["in_flight"])
+    extra += kv("Aktivität im letzten Messfenster","Ja" if io["interval_activity"] else "Keine beobachtet")
+    extra += kv("Ohne beobachtete Block-I/O",f'{io["quiet_seconds"]//60} min')
+    extra += '<p class="muted">Kernel-Zähler erfassen nicht alle ATA-/USB-Kommandos. Keine Aussage über die tatsächliche Spindeldrehzahl.</p>'
+    return extra
+
+
 def space_card(role: dict, admin: bool) -> str:
     state = role["state"]
     css = "ok" if state == "detected" else "warn"
@@ -82,7 +112,18 @@ def space_card(role: dict, admin: bool) -> str:
                "applied":"Befehl bestätigt (nicht rücklesbar)","error":"Nicht bestätigt",
                "unsupported":"Nicht unterstützt"}.get(role["timer_state"],"Unbekannt")
         extra += kv("Standby-Timer",timer)
+        if role.get("timer_at"):
+            extra += kv("Letzter Timer-Versuch",timestamp(role["timer_at"]))
+        if role["timer_state"]=="pending" and level in ("critical","warning"):
+            extra += '<p class="warn">Timer nicht gesetzt: SMART-Auffälligkeit.</p>'
+    if "standby_observation" in role:
+        label,tone=STANDBY_OBSERVATIONS.get(role["standby_observation"],STANDBY_OBSERVATIONS["unknown"])
+        extra += kv("Letzte Standby-Beobachtung",f'<span class="{tone}">{e(label)}</span>',True)
+        if role["standby_observation"]=="active_after_target":
+            extra += '<p class="muted">Timerwirkung unbestätigt; Abfrage oder USB-Bridge können den Zustand beeinflussen.</p>' 
     if admin:
+        if "block_io" in role:
+            extra += block_io_details(role["block_io"])
         if role.get("smart_attempt_at"):
             extra += kv("Letzter SMART-Versuch",timestamp(role["smart_attempt_at"]))
         if "mount_state" in role:
@@ -195,4 +236,7 @@ def status_text(state: dict) -> bytes:
              "Stand (UTC): " + str(state["scan_at"] or "unbekannt")]
     for role in state["roles"]:
         lines += [f'{role["name"]}: {role["message"]}', f'  Freier Speicher: {capacity(role["free_bytes"])}', f'  Messzeit: {timestamp(role["measured_at"])}', f'  SMART: {role["smart"]}', f'  SMART-Messzeit: {timestamp(role.get("smart_at"))}', f'  Energiezustand: {role["power"]}', f'  Letzte Energiezustandsprüfung: {timestamp(role.get("power_at"))}']
+        if "standby_observation" in role:
+            label,_=STANDBY_OBSERVATIONS.get(role["standby_observation"],STANDBY_OBSERVATIONS["unknown"])
+            lines.append("  Letzte Standby-Beobachtung: "+label)
     return ("\n".join(lines)+"\n").encode("utf-8")
