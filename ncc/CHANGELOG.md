@@ -5,7 +5,8 @@
 - Standby-Antwort separat von Timer-ACK und passivem I/O-Fenster; Admin-Details,
   kompakter Benutzerstatus. Unveränderte ATA-/SMART-/Kapazitätsintervalle.
 - Keine erzwungenen Standby-Befehle, keine zusätzlichen Capabilities, keine Dateifreigaben.
-- 193 automatisierte Tests erfolgreich; HAOS/ARM64-Hardwaretest noch offen.
+- GitHub-Repository-Installation dokumentiert, private Testlabels neutralisiert.
+- 194 automatisierte Tests erfolgreich; HAOS/ARM64-Hardwaretest noch offen.
 
 # 0.3.1 – 30.12.2026
 - Fehlerkorrektur: dokumentierte smartctl-Langoption --json=o statt -j=o;

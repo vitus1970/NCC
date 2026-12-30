@@ -1,14 +1,13 @@
 NCC – NAS Control Center 0.3.2
 ==============================
-1. WICHTIG: ncc/DOCS.md lesen, Daten separat sichern. Hardwaretest, kein NAS-Betrieb.
-2. Neu: passive Block-I/O-Diagnose und getrennte Standby-Beobachtung.
-3. NCC stoppen, gesamten Ordner ncc über /addons/ncc kopieren;
-   im Add-on-Store nach Updates suchen, auf 0.3.2 aktualisieren.
-4. Schutzmodus an lassen. Vorhandene UUIDs und Geräteauswahl beibehalten.
-5. Nur-Lese-Einbindung, SMART und bereits getesteten Standby-Timer beibehalten.
-   Bei Neuinstallation zunächst ohne Timer testen. Keine erzwungenen Standby-Befehle.
-6. Starten, beide SMART- und Energiezustände, Kapazität und Messzeit prüfen.
-   Erstmessung: Messbasis; dann passive Zähler im bestehenden Worker-Takt.
-7. Nach 2 Stunden (besser 4) ohne Neustart/weitere Kommandos Protokoll und Admin-
-   Diagnose-JSON bereitstellen. Keine neuen ATA-Abfragen durch die Statusseite.
-8. Testprotokoll: TESTERGEBNIS.txt; Architektur: ncc/DESIGN.md.
+Bevorzugt: GitHub-Repository im Home-Assistant-Add-on-/App-Store hinzufügen:
+https://github.com/vitus1970/NCC
+Beim ersten Wechsel vorhandene Konfiguration lokal sichern, alte NCC stoppen
+und Autostart/Watchdog deaktivieren, neue NCC aus dem Repository installieren.
+UUIDs, Gerätepfade und übrige Optionen übertragen. Schutzmodus an lassen.
+Nie beide Instanzen gleichzeitig starten. Kein Formatieren, keine Schreibfreigabe.
+Details: ncc/DOCS.md (Migration und künftige Updates).
+ZIP-Kopie nach /addons/ncc nur als manueller Rückfallweg.
+Hardwaretest: nach 2 bis 4 Stunden ohne Neustart Diagnose-JSON und Protokoll
+prüfen – keine privaten Diagnosedaten im öffentlichen Repository veröffentlichen.
+TESTERGEBNIS.txt enthält lokale Tests; HAOS-Hardwaretest bleibt separat.

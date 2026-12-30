@@ -157,7 +157,7 @@ class CommandTests(unittest.TestCase):
 
 class SchedulerTests(unittest.TestCase):
     def setUp(self):
-        self.now=monotonic()
+        self.now=int(monotonic())  # exact synthetic whole-second clock for interval assertions
         self.inventory=inv(P,Q)
         self.mount_records=[]
         self.records=[]

@@ -63,14 +63,14 @@ class InventoryTests(unittest.TestCase):
         (self.db / f"b8:{number}").write_text(f"E:ID_FS_UUID={uuid}\nE:ID_FS_TYPE={fs}\n")
 
     def test_two_whole_disk_filesystems_with_ata_bus(self):
-        self.whole_disk("sda", 0, A, label="NCC500Prod")
-        self.whole_disk("sdb", 16, B, label="NCC2000Backup", sectors=3907029168)
+        self.whole_disk("sda", 0, A, label="DEMO_SOURCE")
+        self.whole_disk("sdb", 16, B, label="DEMO_BACKUP", sectors=3907029168)
         inv = self.inventory()
         a, b = match_pair(A, B, inv)
         self.assertEqual((a.state, b.state), ("detected", "detected"))
         self.assertEqual((a.partition.device_type, b.partition.device_type), ("disk", "disk"))
         self.assertEqual((a.partition.name, b.partition.name), ("sda", "sdb"))
-        self.assertEqual(a.partition.label, "NCC500Prod")
+        self.assertEqual(a.partition.label, "DEMO_SOURCE")
         self.assertEqual(a.partition.size_bytes, 976773168 * 512)
         self.assertEqual(b.partition.size_bytes, 3907029168 * 512)
         self.assertNotEqual(a.partition.physical_key, b.partition.physical_key)

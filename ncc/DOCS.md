@@ -4,7 +4,51 @@
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
 zur Verfügung stehen. Kein Formatieren, Reparieren oder Schreib-Mount.
 
-## Update von 0.3.1 (oder früher)
+## Installation über das offizielle NCC-GitHub-Repository
+
+Repository-Adresse: `https://github.com/vitus1970/NCC`. Unter Einstellungen →
+Add-ons/Apps → Add-on-Store/App-Store → ⋮ → Repositories hinzufügen. Die
+Repository-NCC auswählen, installieren und auf die angezeigte Versionsnummer achten.
+Das Image wird anhand des Dockerfile lokal gebaut; GitHub wird nicht als
+Datenserver verwendet. Keine Zugangsdaten bei GitHub oder HA hinterlegen.
+
+### Einmaliger Wechsel von lokalem NCC zur Repository-Installation
+
+1. HA-Sicherung einschließlich NCC erstellen. Lokale NCC-Quellen zusätzlich
+   separat aufbewahren. In der bisherigen NCC-Konfiguration alle Optionen als
+   YAML bzw. Screenshots lokal sichern: beide UUIDs, beide Gerätepfade, Intervalle,
+   Standby-Timer, Nur-Lese-Mount, SMART und Benutzerstatus. Ggf. Hostport 8098
+   separat vermerken. Keine Geräteinformationen oder Diagnose-JSON ins öffentliche
+   Repository einstellen.
+2. Alte lokale NCC-Instanz stoppen, Autostart und Watchdog (falls angeboten)
+   deaktivieren. Alte Instanz installiert lassen, damit ein Rückwechsel möglich ist.
+3. Repository wie oben hinzufügen, NCC dort installieren. Die Repository-Instanz
+   hat eine eigene App-ID und eigene Optionen. Vor dem ersten Start Werte aus
+   Schritt 1 übernehmen, explizite Blockgeräte nochmals anhand der UUIDs prüfen.
+   Nur die vorgesehenen USB-HDDs auswählen, nie die HAOS-Systemplatte.
+4. Schutzmodus eingeschaltet lassen. Nur-Lese-Mount und SMART wie bisher
+   konfigurieren; bei zuvor bestätigter Timer-Konfiguration darf dieser beibehalten
+   werden. Autoupdates zunächst aus. Bei Bedarf Benutzerstatus und Hostport
+   separat aktivieren; keine Internet-Portweiterleitung. Bei der neuen Ingress-
+   Seite kann sich der Sidebar-Eintrag ändern.
+5. Nur die neue NCC starten. Beide Mounts, SMART, Kapazität, Energiezustand und
+   Protokoll kontrollieren. Bei einem Fehler neue Instanz stoppen und erst dann
+   die alte lokale Instanz wieder starten. Nie beide gleichzeitig betreiben.
+6. Erst nach erfolgreichem Test die alte lokale Installation optional deinstallieren.
+   Keine HDD formatieren oder Datenordner löschen. Die zwei USB-Dateisysteme
+   bleiben unverändert.
+
+### Künftige Updates
+
+Neue Versionen erscheinen nach Aktualisierung des gewählten GitHub-Branches
+und Neuladen des Stores. Vor dem Update sichern, Versionshinweise lesen, dann
+Update in der Repository-NCC auslösen. Keine ZIP-Dateien mehr manuell kopieren.
+Optionen innerhalb derselben Repository-Installation bleiben in der Regel
+erhalten; bei neuen Optionen überprüfen. Im Hardwaretest keine automatischen
+Updates aktivieren. Ein Wechsel zu einem anderen Repository bzw. einer anderen
+Branch-URL kann eine andere App-ID ergeben: nicht als In-Place-Update behandeln.
+
+## Manuelles Update von 0.3.1 (oder früher; nur als Rückfallweg)
 
 1. NCC stoppen.
 2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
@@ -205,7 +249,7 @@ python3 -m unittest discover -s tests -v
 Administration http://127.0.0.1:8099/; Benutzer http://127.0.0.1:8098/.
 Simulation bindet nur localhost und greift nicht auf Festplatten zu.
 
-193 automatisierte Tests unter Python 3.12 prüfen zusätzlich die passive
+194 automatisierte Tests unter Python 3.12 prüfen zusätzlich die passive
 Kernelstatistik, Gerätegeneration, Messbasis, Zählerreset, fehlende Messungen,
 Flush/I/O-Aktivität, unveränderte ATA-Intervalle und Admin-Datenabgrenzung.
 Die SMART-Korrektur aus 0.3.1 wurde am Raspberry Pi bestätigt. Die neue
