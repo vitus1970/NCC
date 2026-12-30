@@ -1,0 +1,186 @@
+# NCC 0.3.1 – SMART und Standby
+
+**Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
+erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
+zur Verfügung stehen. Kein Formatieren, Reparieren oder Schreib-Mount.
+
+## Update von 0.3.0 (oder 0.2.0)
+
+1. NCC stoppen.
+2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
+   `/addons/ncc/` kopieren. Vorhandene Dateien ersetzen. Ordner, Slug und Konfiguration
+   bleiben gleich. Insbesondere config.yaml, Dockerfile, apparmor.txt und app/ aktualisieren.
+3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.1 aktualisieren.
+   Der Image-Build installiert smartmontools. Falls das Update nicht angezeigt wird,
+   App-Store neu laden und erneut suchen.
+4. **Schutzmodus eingeschaltet lassen.** UUIDs und Blockgeräte entsprechen der bisherigen
+   Konfiguration; kontrollieren, nicht auf die HAOS-Systemplatte umstellen.
+   Nur-Lese-Einbindung eingeschaltet lassen. SMART-Überwachung aktivieren;
+   „Standby-Timer setzen“ zunächst **aus** lassen.
+5. Speichern und starten. Nach ca. einer Minute Administration öffnen. Bei langsamem
+   USB-Adapter kann die Abfrage länger dauern oder mit einer Fehlermeldung abbrechen.
+   Beide freien Kapazitäten wie bisher, SMART-Werte und zuletzt gemessene Energiezustände
+   kontrollieren. Diagnose-JSON und Protokoll herunterladen.
+6. Erst nach erfolgreichem SMART-/Power-Mode-Test beider HDDs kann „Standby-Timer setzen“
+   mit 30 Minuten aktiviert werden. Speichern, NCC neu starten. Timer wird je HDD nur
+   einmal pro Start gesetzt, wenn sie wach und SMART unauffällig ist. Bei Standby wartet
+   NCC auf einen späteren aktiven Zustand. Bei nicht unterstützter oder fehlgeschlagener
+   Power-Abfrage keine ungeschützten Folgeabfragen.
+7. HDDs nicht benutzen. Nach dem nächsten Power-Mode-Intervall (Standard 120 Minuten)
+   erneut Status und Messzeiten kontrollieren. Die Anzeige selbst greift nicht auf
+   HDD-Messwerte zu, sondern liest nur den Cache. Falls ein USB-Gehäuse trotz Abfrage
+   aufwacht, SMART deaktivieren und mitteilen; keine erzwungenen Standby-Befehle.
+
+Bei Neuinstallation zuerst ohne Mount starten, die beiden UUIDs anhand der Inventarliste
+und passenden Blockgeräte auswählen. Erst dann Nur-Lese-Einbindung aktivieren.
+Die zwei bereits erfolgreich getesteten direkt EXT4-formatierten USB-SATA-HDDs sind
+die Zielgeräte für diesen SMART-Test. 0.3.1 verweigert SMART für partitionierte
+Dateisystemgeräte (Mount-Diagnose bleibt unabhängig verfügbar).
+
+## Fehlerbehebung 0.3.1
+
+Bei beiden HDDs lieferte 0.3.0 den Exitcode 1. Der Kurzoptionsaufruf
+`-j=o` übergibt an den smartctl-Argumentparser den falschen Wert `=o`.
+0.3.1 verwendet die dokumentierte Langform `--json=o`.
+Alle verwendeten Befehlsvarianten werden vor dem ersten Zugriff mit `--help`
+(ohne Laufwerksargument) auf zulässige Syntax geprüft. Die Admin-Diagnose und
+der Log enthalten bei Fehlern begrenzte, bereinigte smartctl-Meldungen.
+Bei ausgesetzten ATA-Abfragen wird das klar im Status angezeigt. Es werden
+keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
+
+## Optionen
+
+| Option | Zweck | Standard |
+|---|---|---|
+| source_uuid / backup_uuid | EXT4-Dateisystem-UUIDs der beiden physisch getrennten HDDs | bisherige Werte |
+| source_device / backup_device | jeweils explizit ausgewähltes Blockgerät | bisherige Auswahl |
+| mount_enabled | aktivierter Nur-Lese-Mount-Test | false bei Neuinstallation |
+| scan_interval_minutes | passive Kernel-/udev- und Mount-Identitätsprüfung | 30 min |
+| capacity_interval_hours | Speicherplatzmessung bei Start und anschließend | 24 h |
+| smart_enabled | SMART- und Energiezustands-Überwachung zusammen | true bei bestätigten Mounts |
+| smart_interval_hours | vollständige SMART-Messung, initial und bei aktiver HDD erneut fällig | 24 h |
+| power_interval_minutes | minimale Zeit zwischen ATA-Power-Mode-Prüfungen | 120 min |
+| standby_timer_enabled | optionaler ATA-Firmwarebefehl zum Einstellen des Timers | false |
+| standby_minutes | Inaktivitätszeit des ATA-Timers | 30 min |
+| public_status_enabled | optionaler Benutzerstatus im LAN | false |
+
+Zulässige Standby-Zeit: 1–20 Minuten oder 30–330 Minuten in 30-Minuten-Schritten.
+Die ATA-Kodierung erlaubt nicht jede beliebige Minutenzahl. Eine ungültige Konfiguration
+wird fail-closed abgewiesen. Die erste vollständige SMART-Abfrage folgt nach bestätigtem
+Mount. Danach wird bei fälliger SMART-Messung das nächste Energiezustands-Prüffenster
+genutzt; bei Standby wird die volle Messung bis zu einem späteren Fenster verschoben.
+Ausbleibende Messungen werden nach spätestens zwei SMART-Intervallen als veraltet
+gekennzeichnet. Bei Power-Abfragefehler/fehlender Power-Mode-Unterstützung werden
+weitere ATA-Abfragen für das betroffene Laufwerk bis zum Neustart ausgesetzt.
+Ein Timeout stoppt den gesamten SMART-Prozess.
+
+Standby-Timer und SMART-Überwachung sind bewusst getrennte Entscheidungen. Der Timer
+ist eine **Firmware-Einstellung**, nicht ein Dateisystemschreibzugriff; sein ACK ist kein
+Rücklese-Nachweis. Auch das Ausschalten in NCC setzt einen früher gesetzten Timer nicht
+automatisch zurück. USB-SATA-Bridge oder Laufwerksfirmware können den Wert ignorieren,
+nach Neustart verlieren oder ihr eigenes Energiemanagement einsetzen. NCC erzwingt
+kein sofortiges Spindown und deaktiviert weder SMART noch aktiviert es Selbsttests.
+Nur das reguläre ATA-Idle-Timer-Kommando wird optional ausgeführt.
+
+## Status und Messwerte
+
+- „Aktiv / Idle“ und „Standby“ beschreiben die zuletzt bestätigte ATA-Abfrage, nicht
+  eine live überwachte Spindeldrehzahl. „Unbekannt“ ist nicht gesund.
+- SMART-Selbstbewertung und standardisierte Zähler werden getrennt angezeigt.
+  Ersetzte Sektoren ergeben eine Warnung, schwebende/nicht korrigierbare Sektoren
+  oder SMART-Selbstbewertungsfehler einen Fehlerstatus. Fehlende Zähler sind
+  „Nicht gemessen“, nicht null. Die angezeigten Rohzähler können herstellerspezifisch
+  sein; SMART kann einen zukünftigen HDD-Ausfall nicht zuverlässig ausschließen.
+- Keine SMART-Selbsttests, kein Lesen aller Sektoren und keine Abfrage von Fehler-
+  oder Selbsttestprotokollen; die Diagnose nutzt -H, -A und -i. Kein smartd-Dienst.
+- SMART-Messzeit und Power-Messzeit getrennt; beim Überspringen im Standby bleibt
+  die letzte bekannte Messung sichtbar. Diagnose enthält auch den letzten Versuch
+  und bei Fehlern eine begrenzte Fehlermeldung. Zeitangaben in UTC.
+- Nach Wechsel der Gerätegeneration oder nicht bestätigtem Mount werden die
+  Hardwaremesswerte nicht als aktuell angezeigt. Keine automatische Neueinbindung.
+- Der Benutzerstatus zeigt nur freigegebene Messwerte, keine UUIDs, seriellen IDs,
+  Gerätepfade oder internen Fehlermeldungen.
+
+## Rechte und Sicherheitsgrenzen
+
+NCC 0.2.0 verwendete bereits SYS_ADMIN für isolierte Nur-Lese-Mounts. Seit 0.3.0 kommt
+**SYS_RAWIO** für die ATA-Pass-through-Kommandos hinzu. Das ist eine mächtige Berechtigung und
+ein bewusst begrenzter Testschritt, keine allgemeine Sicherheitsgarantie. Das gemeinsame
+AppArmor-Profil erlaubt den fest installierten smartctl-Aufruf. Die Laufzeitprozesse werden
+durch Capability- und Namespace-Trennung zusätzlich eingeschränkt:
+
+- AppArmor im Enforcing-Modus bleibt Voraussetzung. Kein Vollzugriff, kein Host-Netz,
+  keine Docker-API, keine HA-Konfigurationsfreigabe.
+- Mount-Worker behält SYS_ADMIN und DAC_OVERRIDE, keine SYS_RAWIO. Private Mount- und
+  Netzwerk-Namespaces, EXT4 mit ro,noload,nosuid,nodev,noexec. Schutz vor versehentlich
+  befülltem Ersatzordner, Geräte-/Mount-Identitätsprüfung, kein RW-Fallback.
+- SMART-Worker eigenes Netzwerk-Namespace, nach Einrichtung nur SYS_RAWIO und
+  DAC_OVERRIDE; kein SYS_ADMIN mehr. Keine Listener, kein HTTP-Steuerkanal, kein Shell-
+  Aufruf. Ausschließlich feste smartctl-Befehle und expliziter SAT-Typ, nur wenn beide
+  Mounts bestätigt sind. Geräteauswahl, UUID, physische Identität und Kernel-DISKSEQ
+  werden erneut geprüft, direktes O_RDONLY-Öffnen mit Generationstest vor und nach
+  jedem Kommando; auch die Paarzuordnung wird erneut geprüft. Geringes Kernel-Hotplug-
+  Rennen bleibt grundsätzlich möglich. Für ATA-Pass-through ist O_RDONLY allein
+  keine Garantie gegen beliebige Firmwarebefehle; deshalb keine freien Argumente.
+- PID 1 entfernt beide mächtigen Capabilities vor dem Web-Prozessstart, der auf UID 10001
+  wechselt und keine Capabilities behält. Alle diese Prozesse setzen no_new_privs.
+- Nur root-geschützte, flüchtige JSON-Caches unter /run/ncc/ als Datenkanal zu HTTP.
+  Browser und „Geräte neu erkennen“ führen keine SMART- oder Standby-Kommandos aus.
+- smartctl >=7.3 erforderlich, feste Abfrage -d sat -n standby,196,197 verhindert
+  laut smartctl-Dokumentation weitere SMART-Kommandos bei erkanntem Standby oder
+  fehlender Power-Mode-Unterstützung. Die Abfrage selbst, Geräteöffnung und USB-Bridge
+  können trotzdem ein Aufwachen verursachen. Dies kann Software nicht für jede Bridge
+  ausschließen. Deshalb lange Intervalle und kein ungeschützter Fallback.
+- Mount und Kapazitätsmessung beim Start können beide HDDs aufwecken. Die tägliche
+  Kapazitätsmessung ist weiterhin unabhängig von SMART; auch Betriebssystem,
+  HDD-Firmware und externe Zugriffe können ihr Aufwachen beeinflussen.
+
+**Keine produktive Schreibfreigabe:** SMB, FTP, Kopieren, Backup, aktive Dateidienst-
+Schreibsperre und automatische Home-Assistant-Benachrichtigungen folgen erst nach
+Hardwaretests. Die spätere Schreibsperre muss echte Clients und bereits geöffnete
+Schreib-Handles absichern, nicht nur den Status anzeigen.
+
+## Fehlerbehandlung
+
+Wenn SMART „nicht unterstützt“ oder „nicht bestätigt“ meldet, die integrierte Diagnose
+herunterladen. Bei Installationsfehler zusätzlich Supervisor-Log senden. Keine
+Schutzmodus-Abschaltung, keine manuellen Root-Befehle, kein Neuformatieren. Bei Bedarf
+SMART deaktivieren, Timer auslassen und NCC im Nur-Lese-Modus weiter betreiben.
+Die Firmware-Timer-Einstellung wird durch Deaktivieren nicht zurückgesetzt.
+Ein Neustart nach Behebung prüft die Geräte erneut.
+
+## Benutzerstatus (optional, lokal)
+
+In den Optionen public_status_enabled aktivieren und im Bereich Netzwerk
+Port 8098/tcp einem freien Hostport zuweisen, z. B. 8098. Neustarten.
+http://<HA-IP>:8098/ (die echte HA-IP, nicht 0.0.0.0) zeigt den getrennten Benutzerstatus;
+ /status.txt und /api/status liefern Text/JSON. Nur LAN, kein öffentlicher Zugriff
+oder Router-Portweiterleitung. Adminseite nur über den HA-Ingress.
+
+## Lokale Simulation und Tests
+
+Ohne Installation: vorschau/mount.html öffnen. Alle Werte sind fiktiv.
+Alternativ Python 3.10+ auf Mac/Linux, im entpackten Ordner ncc:
+```bash
+python3 app/main.py --demo --scenario mount
+python3 -m unittest discover -s tests -v
+```
+Administration http://127.0.0.1:8099/; Benutzer http://127.0.0.1:8098/.
+Simulation bindet nur localhost und greift nicht auf Festplatten zu.
+
+174 automatisierte Tests einschließlich der 130 bisherigen Tests prüfen simulierte
+SMART-Antworten, Timer-Codierung, Identität, Mount-Gates, Intervallsteuerung,
+Sektorfehler, Standby, fehlende Werte, Cache und HTTP. Auf echter HAOS-Hardware wurden
+der korrigierte Aufruf für 0.3.1 noch nicht ausgeführt. In 0.3.0 wurden das
+Image, das AppArmor-Profil, die Nur-Lese-Mounts sowie der Start von smartctl 7.5
+bestätigt; die SMART-Aufrufe scheiterten mit Exitcode 1. Ob smartctl mit dem
+korrigierten Argument durch die beiden WD-USB-Bridges und Supervisor korrekt
+funktioniert, ist Gegenstand dieses Tests. Keine externe Sicherheitsprüfung.
+
+## Referenzen
+
+- https://manpages.debian.org/bookworm-backports/smartmontools/smartctl.8.en.html
+- https://github.com/smartmontools/smartmontools/blob/master/smartmontools/ataprint.cpp
+- https://contributors.home-assistant.io/apps/reference/configuration/
+- https://contributors.home-assistant.io/apps/guides/hardware/
+- https://docs.kernel.org/admin-guide/ext4.html

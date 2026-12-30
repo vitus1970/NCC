@@ -1,0 +1,314 @@
+"""Cached, passive diagnostics and clearly separated demo data."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from threading import Lock, Event, Thread
+from time import monotonic
+from typing import Callable
+import logging
+from inventory import Inventory, Match, scan, match_pair, normalize_uuid
+from safety import Drive, Gate, Observation, Space, Mode
+from mount_state import read_state, checked_capacity
+from smart_state import read_smart, checked_smart
+from smart import timer_code
+
+VERSION = "0.3.1"
+SCENARIOS = {
+    "mount": "Nur-Lese-Test",
+    "normal": "Normalbetrieb",
+    "backup": "Backup-HDD fehlt",
+    "source": "Produktiv-HDD fehlt",
+    "full": "Backup-Speicher knapp",
+    "recovery": "Wiederherstellung",
+    "standby": "Beide HDDs im Standby",
+}
+ROLE_NAMES = {"source": "Produktiv-HDD", "backup": "Backup-HDD"}
+
+
+@dataclass(frozen=True)
+class Config:
+    source_uuid: str = ""
+    backup_uuid: str = ""
+    scan_interval_minutes: int = 30
+    public_status_enabled: bool = False
+    error: str = ""
+    mount_enabled: bool = False
+    source_device: str = ""
+    backup_device: str = ""
+    capacity_interval_hours: int = 24
+    smart_enabled: bool = True
+    smart_interval_hours: int = 24
+    power_interval_minutes: int = 120
+    standby_timer_enabled: bool = False
+    standby_minutes: int = 30
+
+    @classmethod
+    def from_dict(cls, data: object) -> Config:
+        if not isinstance(data, dict):
+            return cls(error="Add-on-Konfiguration nicht lesbar.")
+        source, backup = data.get("source_uuid", ""), data.get("backup_uuid", "")
+        minutes, enabled = data.get("scan_interval_minutes", 30), data.get("public_status_enabled", False)
+        if not isinstance(source, str) or not isinstance(backup, str):
+            return cls(error="UUID-Einstellungen sind ungültig.")
+        if type(minutes) is not int or not 5 <= minutes <= 1440 or type(enabled) is not bool:
+            return cls(error="Intervall oder Statusseiten-Einstellung ist ungültig.")
+        mount_enabled = data.get("mount_enabled", False)
+        source_device = data.get("source_device") or ""
+        backup_device = data.get("backup_device") or ""
+        capacity_hours = data.get("capacity_interval_hours", 24)
+        if (type(mount_enabled) is not bool or not isinstance(source_device, str)
+                or not isinstance(backup_device, str) or len(source_device)>512 or len(backup_device)>512
+                or type(capacity_hours) is not int or not 1 <= capacity_hours <= 168):
+            return cls(error="Mount-Konfiguration ungültig.")
+        smart_enabled = data.get("smart_enabled", True)
+        smart_hours = data.get("smart_interval_hours", 24)
+        power_minutes = data.get("power_interval_minutes", 120)
+        standby_enabled = data.get("standby_timer_enabled", False)
+        standby_minutes = data.get("standby_minutes", 30)
+        if (type(smart_enabled) is not bool or type(standby_enabled) is not bool
+                or type(smart_hours) is not int or not 1 <= smart_hours <= 168
+                or type(power_minutes) is not int or not 30 <= power_minutes <= 1440):
+            return cls(error="SMART-/Energie-Konfiguration ungültig.")
+        try:
+            timer_code(standby_minutes)
+        except ValueError as err:
+            return cls(error=str(err))
+        return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
+                   source_device.strip(), backup_device.strip(), capacity_hours,
+                   smart_enabled, smart_hours, power_minutes, standby_enabled, standby_minutes)
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    inventory: Inventory
+    monotonic_at: float
+    iso_at: str
+
+
+def iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _safe_scan(scanner: Callable[[], Inventory]) -> Inventory:
+    try:
+        return scanner()
+    except Exception:
+        logging.exception("Passive Geräteerfassung fehlgeschlagen")
+        return Inventory((), False, False, ("Geräteerfassung fehlgeschlagen.",))
+
+
+class Monitor:
+    """Snapshot cache: browser requests never trigger physical-drive commands."""
+    def __init__(self, config: Config, scanner: Callable[[], Inventory] = scan,
+                 mount_reader: Callable[[], dict] = read_state,
+                 smart_reader: Callable[[], dict] = read_smart):
+        self.config = config
+        self.scanner = scanner
+        self.mount_reader = mount_reader
+        self.smart_reader = smart_reader
+        self._result_lock = Lock()
+        self._scan_lock = Lock()
+        self._stop = Event()
+        self._thread = None
+        self._result = ScanResult(Inventory((), False, False, ("Noch keine Erfassung.",)),
+                                  -1.0, "")
+    
+    def refresh(self, force: bool = False) -> bool:
+        # Rate-limit the explicit manual refresh, and never pile up parallel scans.
+        if not self._scan_lock.acquire(blocking=False):
+            return False
+        try:
+            old = self.snapshot()
+            if not force and old.monotonic_at >= 0 and monotonic() - old.monotonic_at < 10:
+                return False
+            start = monotonic()
+            inv = _safe_scan(self.scanner)
+            with self._result_lock:
+                self._result = ScanResult(inv, start, iso_now())
+            logging.info("Passive Erfassung: %d Dateisystemgeräte, davon %d USB (%d direkt formatierte USB-HDDs), sysfs=%s, udev=%s",
+                         len(inv.partitions), sum(p.is_usb for p in inv.partitions),
+                         sum(p.is_usb and p.device_type == "disk" and bool(p.filesystem) for p in inv.partitions),
+                         inv.sysfs_ok, inv.udev_ok)
+            return True
+        finally:
+            self._scan_lock.release()
+
+    def snapshot(self) -> ScanResult:
+        with self._result_lock:
+            return self._result
+
+    def start(self) -> None:
+        self.refresh(force=True)
+        def periodic() -> None:
+            while not self._stop.wait(self.config.scan_interval_minutes * 60):
+                self.refresh(force=True)
+        self._thread = Thread(target=periodic, daemon=True, name="ncc-passive-monitor")
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=1)
+
+    def view(self, admin: bool = False) -> dict:
+        result = self.snapshot()
+        inv = result.inventory
+        age = monotonic() - result.monotonic_at
+        stale = result.monotonic_at < 0 or age > self.config.scan_interval_minutes * 60 + 120
+        a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
+        if stale:
+            a = b = Match("unknown", "Gerätezustand nicht aktuell.")
+        # No client file services in 0.3.1, even when both private mounts are confirmed.
+        record = self.mount_reader() if self.config.mount_enabled else {}
+        mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
+        smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
+        smart_state, smart_roles = checked_smart(smart_record,self.config,(a,b),mount_status,monotonic())
+        public_mount_text = {
+            "mounted": "Schreibgeschützte Einbindung bestätigt. Keine Dateifreigaben.",
+            "disabled": "Einbindung deaktiviert.",
+            "starting": "Einbindung wird geprüft.",
+            "error": "Festplatteneinbindung nicht bestätigt. Keine Dateifreigaben.",
+            "unknown": "Einbindungszustand nicht bestätigt.",
+            "stopped": "Einbindungsprozess beendet."
+        }.get(mount_status, "Einbindungszustand nicht bestätigt.")
+        roles = []
+        for role, m in (("source", a), ("backup", b)):
+            roles.append({
+                "role": role, "name": ROLE_NAMES[role], "state": m.state,
+                "message": ("UUID und privater Nur-Lese-Mount bestätigt." if role in capacities
+                            else m.message if admin else public_match_message(m.state)),
+                "total_bytes": None, "free_bytes": None, "measured_at": None,
+                "mount_state": mount_status if m.state == "detected" else "unconfirmed",
+                **capacities.get(role, {}),
+                "power": "Nicht abgefragt", "smart": "Nicht geprüft",
+                **smart_roles.get(role, {}),
+                **({"partition": m.partition.admin() if m.partition else None} if admin else {})
+            })
+        result_dict = {
+            "version": VERSION, "demo": False, "scenario": None,
+            "mode": "mount_test" if mount_status == "mounted" else "diagnostic",
+            "headline": "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
+            "message": public_mount_text,
+            "mount_state": mount_status, "capacity_interval_hours": self.config.capacity_interval_hours,
+            "smart_state": smart_state, "smart_interval_hours": self.config.smart_interval_hours,
+            "power_interval_minutes": self.config.power_interval_minutes,
+            "standby_minutes": self.config.standby_minutes, "standby_timer_enabled": self.config.standby_timer_enabled,
+            "reads": False, "writes": False,
+            "backup_status": "Noch nicht implementiert", "last_backup": None,
+            "roles": roles, "scan_at": result.iso_at or None, "stale": stale,
+            "scan_interval_minutes": self.config.scan_interval_minutes,
+        }
+        if admin:
+            result_dict.update({
+                "sysfs_ok": inv.sysfs_ok, "udev_ok": inv.udev_ok,
+                "warnings": list(inv.warnings) + ([self.config.error] if self.config.error else []),
+                "expected": {"source_uuid": self.config.source_uuid,
+                             "backup_uuid": self.config.backup_uuid},
+                "inventory": [p.admin() for p in inv.partitions if p.is_usb],
+                "non_usb_partitions_excluded": sum(not p.is_usb and p.device_type == "partition" for p in inv.partitions),
+                "non_usb_devices_excluded": sum(not p.is_usb for p in inv.partitions),
+                "public_status_enabled": self.config.public_status_enabled,
+                "real_file_services": False,
+                "mount_enabled": self.config.mount_enabled,
+                "mount_detail": mount_detail,
+                "mount_checked_at": record.get("checked_at") if isinstance(record, dict) else None,
+                "mount_diagnostics": record,
+                "smart_diagnostics": smart_record,
+                "selected_devices": {"source": self.config.source_device, "backup": self.config.backup_device},
+            })
+        return result_dict
+
+
+def public_match_message(state: str) -> str:
+    return {
+        "detected": "In der Geräteerfassung erkannt",
+        "unconfigured": "Noch nicht zugeordnet",
+        "missing": "Nicht erkannt",
+        "unknown": "Nicht bestätigt",
+        "invalid": "Zuordnung ungültig",
+        "ambiguous": "Zuordnung nicht eindeutig",
+    }.get(state, "Nicht bestätigt")
+
+
+def demo_view(scenario: str, admin: bool = False) -> dict:
+    """Fictitious data only; the pure policy model drives the demo states."""
+    a_uuid = "11111111-1111-4111-8111-111111111111"
+    b_uuid = "22222222-2222-4222-8222-222222222222"
+    scenario = scenario if scenario in SCENARIOS else "normal"
+    now = 100000.0
+    size = 2_000_000_000_000
+    sa = Space(size, 1_160_000_000_000, now)
+    sb = Space(size, 1_080_000_000_000, now)
+    a = Drive(a_uuid, "demo-usb-a", "demo-mount-a", True, True, True, True, True,
+              True, "standby" if scenario == "standby" else "active", sa)
+    b = Drive(b_uuid, "demo-usb-b", "demo-mount-b", True, True, True, True, True,
+              True, "standby" if scenario == "standby" else "active", sb, True)
+    gate = Gate(a_uuid, b_uuid)
+    gate.update(Observation(a, b, now), now)
+    ticket = gate.begin_backup(now)
+    assert ticket is not None
+    gate.finish_backup(ticket, now, copy_ok=True, verification_ok=True)
+    from dataclasses import replace
+    if scenario == "source":
+        a = replace(a, present=False, mount_verified=False, readable=False, space=None)
+    elif scenario == "backup":
+        b = replace(b, present=False, mount_verified=False, readable=False, space=None, backup_writable=False)
+    elif scenario == "full":
+        b = replace(b, space=Space(size, 18_000_000_000, now))
+    elif scenario == "recovery":
+        gate.report_failure(now)
+    decision = gate.update(Observation(a, b, now), now)
+    texts = {
+        Mode.READ_WRITE: ("Regulärer Betrieb", "Der Netzwerkspeicher steht uneingeschränkt zur Verfügung."),
+        Mode.READ_ONLY: ("Schreibschutz aktiv", "Datensicherung oder Laufwerkszustand gestört. "
+                        "Vorhandene Dateien bleiben lesbar, Änderungen sind gesperrt."),
+        Mode.OFFLINE: ("Produktivfreigaben gesperrt", "Die sichere Datenquelle ist nicht verfügbar."),
+        Mode.RECOVERING: ("Wiederherstellung", "Schreibschutz bleibt bis zur erfolgreichen Sicherung und Prüfung aktiv."),
+    }
+    headline, message = texts[decision.mode]
+    roles = []
+    for role, d in (("source", a), ("backup", b)):
+        roles.append({
+            "role": role, "name": ROLE_NAMES[role], "state": "detected" if d.present else "missing",
+            "message": "Verfügbar" if d.present else "Nicht verfügbar",
+            "total_bytes": d.space.total_bytes if d.space else None,
+            "free_bytes": d.space.available_bytes if d.space else None,
+            "measured_at": "2026-12-29T02:05:00+00:00" if d.space else None,
+            "power": ("Standby" if d.power_state == "standby" else "Aktiv") if d.present else "Unbekannt",
+            "smart": "OK (simuliert)" if d.present else "Nicht verfügbar",
+        })
+    data = {
+        "version": VERSION, "demo": True, "scenario": scenario, "mode": decision.mode.value,
+        "headline": headline, "message": message,
+        # Demo flags describe a hypothetical system, not an actual server permission.
+        "reads": decision.allow_client_reads, "writes": decision.allow_client_writes,
+        "backup_status": "Letzte Sicherung erfolgreich" if decision.mode == Mode.READ_WRITE
+                         else "Prüfung / erneute Sicherung erforderlich",
+        "last_backup": "2026-12-29T02:05:00+00:00",
+        "roles": roles, "scan_at": "2026-12-29T08:30:00+00:00", "stale": False,
+        "scan_interval_minutes": 30
+    }
+    if scenario == "mount":
+        data.update(mode="mount_test", headline="Nur-Lese-Einbindung",
+                    message="Beide HDDs schreibgeschützt eingebunden. Keine Dateifreigaben.",
+                    reads=False, writes=False, backup_status="Noch nicht implementiert",
+                    last_backup=None, mount_state="mounted", capacity_interval_hours=24)
+        for role, total, free, used in zip(data["roles"],
+                (491_000_000_000,1_964_000_000_000),
+                (460_000_000_000,1_840_000_000_000),
+                (6_000_000_000,24_000_000_000)):
+            role.update(total_bytes=total,free_bytes=free,used_bytes=used,
+                        reserved_bytes=total-free-used, mount_state="mounted",
+                        power="Standby" if role["role"]=="backup" else "Aktiv / Idle",
+                        smart="SMART ohne erkannte Auffälligkeit (simuliert)",smart_level="ok",
+                        smart_values={"temperature_c":29 if role["role"]=="source" else 26,"power_on_hours":12540,"reallocated":0,"pending":0,"uncorrectable":0},
+                        power_at="2026-12-29T08:30:00+00:00",smart_at="2026-12-29T02:05:00+00:00",
+                        timer_state="applied",timer_at="2026-12-29T02:05:00+00:00",
+                        message="Nur-Lese-Mount bestätigt (simuliert)")
+    if admin:
+        data.update({"sysfs_ok": True, "udev_ok": True, "warnings": [], "expected": {
+            "source_uuid": a_uuid, "backup_uuid": b_uuid}, "inventory": [],
+            "non_usb_partitions_excluded": 0, "non_usb_devices_excluded": 0, "public_status_enabled": True, "real_file_services": False,
+            "demo_reasons": list(decision.reasons)})
+    return data

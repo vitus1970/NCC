@@ -1,0 +1,42 @@
+configuration:
+  source_uuid:
+    name: UUID des Produktiv-Dateisystems
+    description: EXT4-Dateisystem-UUID; zunächst leer lassen, in der NCC-Diagnose ermitteln.
+  backup_uuid:
+    name: UUID des Backup-Dateisystems
+    description: EXT4-Dateisystem-UUID einer anderen physischen USB-Festplatte.
+  scan_interval_minutes:
+    name: Prüfintervall (Minuten)
+    description: Nur Kernel-/udev-Metadaten lesen, keine Festplatten-I/O.
+  public_status_enabled:
+    name: Benutzerstatus im lokalen Netzwerk
+    description: Read-only Statusseite aktivieren; zusätzlich den Netzwerkport 8098 einschalten.
+  mount_enabled:
+    name: Nur-Lese-Einbindung aktivieren
+    description: Erst die beiden Blockgeräte und UUIDs bestätigen. Keine produktiven Schreibzugriffe.
+  source_device:
+    name: Blockgerät Produktiv-HDD
+    description: USB-Blockgerät passend zur Produktiv-UUID auswählen.
+  backup_device:
+    name: Blockgerät Backup-HDD
+    description: USB-Blockgerät passend zur Backup-UUID auswählen, nicht die Systemplatte.
+  capacity_interval_hours:
+    name: Speicherplatzmessung (Stunden)
+    description: Initial und danach in diesem Intervall; Browser-Anfragen verwenden nur den Cache.
+  smart_enabled:
+    name: SMART-Überwachung aktivieren
+    description: Nur nach bestätigter Nur-Lese-Einbindung. Keine SMART-Abfrage im Standby.
+  smart_interval_hours:
+    name: SMART-Intervall (Stunden)
+    description: Initial und danach bei aktiven HDDs; schlafende HDDs werden übersprungen.
+  power_interval_minutes:
+    name: Energiezustand prüfen (Minuten)
+    description: ATA-Power-Mode-Prüfung; manche USB-Bridges können dennoch aufwecken.
+  standby_timer_enabled:
+    name: Standby-Timer setzen
+    description: Optionaler ATA-Firmwarebefehl bei aktiven HDDs; zuerst SMART prüfen.
+  standby_minutes:
+    name: Standby nach Inaktivität (Minuten)
+    description: 1–20 oder 30–330 in 30-Minuten-Schritten. Standard 30.
+network:
+  8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)

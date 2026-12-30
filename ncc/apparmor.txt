@@ -1,0 +1,53 @@
+#include <tunables/global>
+
+profile ncc flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # The root launcher and mount worker need only these capabilities.
+  capability sys_admin,
+  capability sys_rawio,
+  capability setuid,
+  capability setgid,
+  capability dac_override,
+  capability kill,
+  capability setpcap,
+
+  signal,
+  network inet stream,
+  network inet6 stream,
+
+  /usr/local/bin/python3* rix,
+  /usr/sbin/smartctl rix,
+  /usr/share/smartmontools/** r,
+  /var/lib/smartmontools/** r,
+  /etc/smartmontools/** r,
+  /usr/local/lib/** mr,
+  /lib/** mr,
+  /usr/lib/** mr,
+  /opt/ncc/ r,
+  /opt/ncc/** r,
+  /data/options.json r,
+  /run/ncc/ rw,
+  /run/ncc/** rwk,
+  /run/ncc-mounts/ rw,
+  /run/ncc-mounts/{source,backup}/ rw,
+  /run/udev/** r,
+  /sys/** r,
+  /proc/** r,
+  /dev/** r,
+  /dev/null rw,
+  /dev/urandom r,
+  /dev/random r,
+
+  # No raw device writes; the only supported mounts are two read-only EXT4
+  # targets. The worker passes noload as filesystem-specific mount data.
+  deny /dev/sd* w,
+  deny /dev/disk/** w,
+  deny /dev/nvme* w,
+  deny /dev/mmcblk* w,
+  deny /sys/** w,
+  deny /proc/sys/** w,
+  mount options=(rprivate) -> /,
+  mount fstype=ext4 options=(ro,nosuid,nodev,noexec) -> /run/ncc-mounts/{source,backup}/,
+  umount /run/ncc-mounts/{source,backup}/,
+}

@@ -1,0 +1,40 @@
+# 0.3.1 – 30.12.2026
+- Fehlerkorrektur: dokumentierte smartctl-Langoption --json=o statt -j=o;
+  potenzielle Ursache der identischen Exitcode-1-Fehler beider HDDs.
+- Syntax-Selbsttest der verwendeten smartctl-Optionen ohne Laufwerksargument.
+- Detailliertere, begrenzte Admin-Fehlermeldungen, klarer Status ausgesetzter Abfragen.
+- Kein zusätzlicher Hardwarezugriff, keine neuen Berechtigungen.
+- 174 automatisierte Tests erfolgreich; korrigierter Aufruf am Pi noch offen.
+
+# 0.3.0 – 30.12.2026
+- Separater SMART-/ATA-Worker, SYS_RAWIO begrenzt auf Hardwareprozess, keine Web-Steuerbefehle.
+- SMART-Selbstbewertung, Temperatur, Laufzeit und drei Sektorzähler, Messzeit.
+- Energiezustand mit 120-minütiger Abfrage, vollständiger SMART-Lauf initial und bei Bedarf
+  alle 24 Stunden im nächsten aktiven Prüffenster; kein ungeschützter Fallback.
+- Optionaler ATA-Standby-Timer (30 Minuten, standardmäßig deaktiviert), ACK-Status.
+- Keine erzwungenen Spindowns, keine SMART-Selbsttests, keine Dateifreigaben.
+- Hardware- und USB-Bridge-Kompatibilität von 0.3.0 noch am Pi zu testen.
+
+# 0.2.0 – 30.12.2026
+- Explizit aktivierbare Nur-Lese-Einbindung zweier über Supervisor ausgewählter USB-Blockgeräte.
+- UUID und Gerätegeneration direkt bestätigen, sauberen EXT4-Superblock prüfen; keine Reparaturen.
+- Privater Mount-/Netzwerk-Namespace, Root-Worker, getrennte HTTP-Instanz ohne Capabilities.
+- Mount-Prüfung, tatsächliche Kapazität (frei, belegt, reserviert), Messzeit, täglicher Messcache.
+- Fehlerzustände verwerfen Messwerte und verhindern automatische Wieder-Einbindung.
+- SYS_ADMIN und eigenes AppArmor-Profil; kein Vollzugriff, kein SMB/FTP oder Backup.
+- Noch kein realer HAOS-Hardwaretest.
+
+# 0.1.1 – 30.12.2026
+- Fehlerkorrektur: direkt mit EXT4 formatierte USB-Datenträger (z. B. /dev/sda) werden ebenso
+  erkannt wie Partitionen (z. B. /dev/sda1).
+- USB-Topologie bleibt entscheidend, auch wenn ein USB-SATA-Adapter ID_BUS=ata meldet.
+- Diagnose zeigt Gerätetyp, Bezeichnung und rohe Größe; warnt bei überlappenden Metadaten.
+- Keine zusätzlichen Berechtigungen, Mounts, Dateidienste oder Festplattenbefehle.
+
+# 0.1.0 – 29.12.2026
+- Passive USB-/EXT4-/UUID-Diagnose aus Kernel- und udev-Metadaten.
+- Sicherheitsmodell (Fail-Closed, Wiederfreigabe nach verifizierter Sicherung), getestet mit simulierten Zuständen.
+- HA-Ingress-Ansicht und optionaler separater Benutzerstatus (HTML, Text und JSON).
+- Speicherplatzanzeige mit Messzeit; echte Werte erst in einer späteren Mount-Version.
+- Lokale Simulation für macOS/Linux.
+- Kein Mounten, Formatieren, SMB, FTP, SMART-Befehl, Standby-Befehl oder Backup-Lauf; kein Zugriff auf HA-Konfiguration.

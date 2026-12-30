@@ -1,0 +1,12 @@
+NCC – NAS Control Center 0.3.1
+==============================
+1. WICHTIG: ncc/DOCS.md lesen, Daten separat sichern. Hardwaretest, kein NAS-Betrieb.
+2. Fehlerkorrektur für SMART-Aufrufe (Exit 1) unter 0.3.0.
+3. NCC stoppen, gesamten Ordner ncc über /addons/ncc kopieren;
+   im Add-on-Store nach Updates suchen, auf 0.3.1 aktualisieren.
+4. Schutzmodus an lassen. Vorhandene UUIDs und Geräteauswahl beibehalten.
+5. Nur-Lese-Einbindung und SMART einschalten. Standby-Timer weiterhin AUS.
+6. Starten, beide SMART- und Energiezustände, Kapazität und Messzeit prüfen.
+   Diagnose-JSON und Protokoll bereitstellen. Keine produktiven Dateidienste.
+7. Erst nach erfolgreichem SMART-Test Standby-Timer mit 30 min einschalten.
+8. Testprotokoll: TESTERGEBNIS.txt; Architektur: ncc/DESIGN.md.

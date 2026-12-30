@@ -1,0 +1,198 @@
+"""Server-rendered local web pages. No scripts, external fonts, or requests."""
+from html import escape
+from datetime import datetime
+from status import SCENARIOS
+
+STYLE = """
+:root{color-scheme:dark;--bg:#0e151d;--panel:#17222e;--edge:#293945;--ink:#eef3f6;--muted:#a2b3c2;--teal:#58dfb5;--warn:#ffd180;--red:#ff9292}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1070px;margin:auto;padding:32px 24px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:24px;border-bottom:1px solid var(--edge);margin-bottom:26px}.brand{display:flex;align-items:center;gap:13px}.mark{background:#45cba6;color:#10271f;border-radius:12px;width:48px;height:48px;display:grid;place-items:center;font-size:19px;font-weight:850;letter-spacing:-.08em}h1{font-size:clamp(20px,3vw,26px);margin:0;line-height:1.2;letter-spacing:-.035em}h2{font-size:19px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:15px;margin:0}p{margin:0 0 8px}small,.muted{color:var(--muted);font-size:13px}.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 11px;background:#23333d;color:#d9e3eb;font-size:13px;font-weight:650;white-space:nowrap}.badge:before{content:'';width:8px;height:8px;background:currentColor;border-radius:50%}.ok{color:var(--teal)}.warn{color:var(--warn)}.bad{color:var(--red)}.hero{border:1px solid var(--edge);border-left:4px solid currentColor;background:#17242d;border-radius:12px;padding:20px;margin-bottom:24px}.hero h2{color:inherit;font-size:23px;margin-bottom:4px}.hero p{color:var(--ink)}.hero .muted{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:24px}.card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:20px;min-width:0}.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.number{font-size:clamp(25px,4vw,36px);font-weight:690;letter-spacing:-.04em;margin:15px 0 3px}.bar{height:10px;border-radius:9px;overflow:hidden;background:#354550;margin:12px 0 5px}.bar span{display:block;height:100%;border-radius:9px;background:#45cba6}.bar .weak{background:#e8ae62}.detail{margin-top:16px;border-top:1px solid var(--edge);padding-top:12px}.kv{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--edge)}.kv:last-child{border:0}.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:right;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0 24px}.button,button{display:inline-block;text-decoration:none;background:#273a45;color:var(--ink);border:1px solid #3b515d;padding:9px 13px;border-radius:7px;cursor:pointer;font:inherit}.button:hover,button:hover{background:#344e5b}.button:focus-visible,button:focus-visible{outline:2px solid var(--teal);outline-offset:3px}.active{background:#183c34;border-color:#45cba6;color:var(--teal)}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--edge);vertical-align:top}th{color:var(--muted)}td code{white-space:nowrap;color:#c4e7e2}footer{color:var(--muted);font-size:12px;margin-top:24px}a{color:var(--teal)}ul{padding-left:20px;margin-bottom:0}.demo-banner{color:var(--warn);padding:10px 14px;border:1px dashed #75684e;border-radius:8px;margin-bottom:16px}form{margin:0}.label{font-size:12px;letter-spacing:.045em;font-weight:700;color:var(--muted);text-transform:uppercase}.empty{color:var(--muted);margin:8px 0}.section{margin-bottom:24px}@media (max-width:680px){main{padding:20px 14px 30px}.grid{grid-template-columns:1fr}.card{padding:16px}.brand .mark{width:42px;height:42px}header{align-items:flex-start}.badge{font-size:12px;white-space:normal}.hero h2{font-size:20px}}
+"""
+
+
+def e(value) -> str:
+    return escape(str(value if value is not None else "—"), quote=True)
+
+
+def capacity(n) -> str:
+    if n is None:
+        return "—"
+    for value, label in ((10**12, "TB"), (10**9, "GB"), (10**6, "MB"), (1000, "kB")):
+        if n >= value:
+            return f"{n/value:.2f}".replace(".", ",") + f" {label}"
+    return f"{n} B"
+
+
+def timestamp(value) -> str:
+    if not value:
+        return "Noch nicht gemessen"
+    try:
+        return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M UTC")
+    except (ValueError, TypeError):
+        return "Unbekannt"
+
+
+def flag(value: bool) -> str:
+    return '<span class="ok">Erlaubt</span>' if value else '<span class="warn">Gesperrt</span>'
+
+
+def kv(label, value, raw=False) -> str:
+    return f'<div class="kv"><span>{e(label)}</span><span>{value if raw else e(value)}</span></div>'
+
+
+def space_card(role: dict, admin: bool) -> str:
+    state = role["state"]
+    css = "ok" if state == "detected" else "warn"
+    title = role["name"]
+    # Disk size is not filesystem free capacity. Null stays unknown.
+    n, total = role["free_bytes"], role["total_bytes"]
+    if n is None or total is None or total <= 0:
+        space = '<div class="number">—</div><div class="muted">Freier Speicherplatz nicht gemessen</div>'
+    else:
+        used = max(0, min(100, 100 * (total - n) / total))
+        used_bytes = role.get("used_bytes", total-n)
+        reserved = role.get("reserved_bytes", 0)
+        reserve_note = f'<div class="muted">{e(capacity(reserved))} reserviert</div>' if reserved else ""
+        klass = "weak" if used >= 80 else ""
+        space = (f'<div class="number">{e(capacity(n))}</div><div class="muted">Freier Speicherplatz</div>'
+                 f'<div class="bar" role="progressbar" aria-label="Nicht verfügbarer Speicher inklusive Reserve" aria-valuenow="{used:.1f}" '
+                 f'aria-valuemin="0" aria-valuemax="100"><span class="{klass}" style="width:{used:.2f}%"></span></div>'
+                 f'<div class="between muted"><span>{e(capacity(used_bytes))} belegt</span><span>{e(capacity(total))} gesamt</span></div>'
+                 f'<div class="muted">Messzeit: {e(timestamp(role["measured_at"]))}</div>{reserve_note}')
+    level=role.get("smart_level","unknown")
+    smart_tone="ok" if level=="ok" else "bad" if level=="critical" else "warn"
+    extra = kv("Energiezustand",role["power"])
+    if role.get("power_at"):
+        extra += kv("Letzte Energiezustandsprüfung",timestamp(role["power_at"]))
+    extra += kv("SMART",f'<span class="{smart_tone}">{e(role["smart"])}</span>',True)
+    if "smart_at" in role:
+        extra += kv("SMART-Messzeit",timestamp(role["smart_at"]))
+    if role.get("smart_stale"):
+        extra += '<p class="warn">SMART-Messwerte veraltet — letzte bekannte Werte.</p>'
+    if role.get("smart_blocked"):
+        extra += '<p class="warn">Weitere ATA-Abfragen bis zum Neustart ausgesetzt.</p>'
+    values=role.get("smart_values",{})
+    if values:
+        for key,label,unit in (("temperature_c","Temperatur"," °C"),("power_on_hours","Betriebsstunden"," h"),
+                               ("reallocated","Ersetzte Sektoren",""),("pending","Schwebende Sektoren",""),
+                               ("uncorrectable","Nicht korrigierbare Sektoren","")):
+            val=values.get(key)
+            extra += kv(label,f"{val:,}".replace(",",".")+unit if val is not None else "Nicht gemessen")
+    if "timer_state" in role:
+        timer={"disabled":"Nicht durch NCC gesetzt","pending":"Wartet auf aktives, unauffälliges Laufwerk",
+               "applied":"Befehl bestätigt (nicht rücklesbar)","error":"Nicht bestätigt",
+               "unsupported":"Nicht unterstützt"}.get(role["timer_state"],"Unbekannt")
+        extra += kv("Standby-Timer",timer)
+    if admin:
+        if role.get("smart_attempt_at"):
+            extra += kv("Letzter SMART-Versuch",timestamp(role["smart_attempt_at"]))
+        if "mount_state" in role:
+            extra += kv("Einbindung", {"mounted":"Nur-Lese-Mount bestätigt","disabled":"Deaktiviert","starting":"Prüfung läuft","error":"Fehler","unknown":"Nicht bestätigt","stopped":"Beendet"}.get(role["mount_state"],"Nicht bestätigt"))
+        partition = role.get("partition")
+        if partition:
+            extra += kv("Gerät", "/dev/" + partition["name"]) + kv("UUID", partition["uuid"])
+            extra += kv("Typ", "Direktes Dateisystem" if partition.get("device_type") == "disk" else "Partition")
+            extra += kv("Bezeichnung", partition.get("label") or "—")
+            extra += kv("Gerätegröße (roh)", capacity(partition["size_bytes"]))
+    return (f'<section class="card"><div class="between"><h3>{e(title)}</h3>'
+            f'<span class="badge {css}">{e("Erkannt" if state=="detected" else "Nicht bestätigt")}</span></div>'
+            f'<p class="muted">{e(role["message"])}</p>{space}<div class="detail">{extra}</div></section>')
+
+
+def render(state: dict, admin: bool) -> bytes:
+    mode = state["mode"]
+    tone = "ok" if mode == "read_write" else "bad" if mode == "offline" else "warn"
+    badge = {"read_write": "Online", "read_only": "Schreibgeschützt", "offline": "Gesperrt",
+             "recovering": "Wiederherstellung", "diagnostic": "Diagnosemodus", "mount_test": "Nur-Lese-Test"}.get(mode, "Unbekannt")
+    subtitle = "Administration · Diagnose" if admin else "Benutzerstatus"
+    if state["demo"]:
+        scenarios = "".join(f'<a class="button {"active" if key==state["scenario"] else ""}" href="?scenario={key}">{e(label)}</a>'
+                            for key, label in SCENARIOS.items())
+        demo = ('<div class="demo-banner"><strong>Simulation:</strong> Alle Daten und Schreibfreigaben sind fiktiv; '
+                'keine echten Dateidienste aktiv.</div><nav class="actions" aria-label="Testszenarien">'+scenarios+'</nav>')
+    else:
+        demo = ""
+    cards = "".join(space_card(role, admin) for role in state["roles"])
+    access = (kv("Lesezugriff",flag(state["reads"]),True)+kv("Schreibzugriff",flag(state["writes"]),True)+
+              kv("Datensicherung",state["backup_status"])+kv("Letzte erfolgreiche Sicherung",
+                  timestamp(state["last_backup"]) if state["last_backup"] else "Keine"))
+    admin_content = ""
+    if admin:
+        inv = state.get("inventory", [])
+        rows = "".join(f'<tr><td>{e("/dev/" + p["name"])}</td><td>{e("Ganze HDD" if p.get("device_type") == "disk" else "Partition")}</td><td>{e(p.get("label") or "—")}</td>'
+                       f'<td>{e(p["filesystem"] or "Unbekannt")}</td><td><code>{e(p["uuid"] or "Unbekannt")}</code></td>'
+                       f'<td>{e(capacity(p["size_bytes"]))}</td><td>{e(p["model"] or "—")}</td></tr>' for p in inv)
+        table = (f'<div class="tablewrap"><table><thead><tr><th>Gerät</th><th>Typ</th><th>Bezeichnung</th><th>Dateisystem</th>'
+                 f'<th>UUID</th><th>Rohgröße</th><th>Modell</th></tr></thead><tbody>{rows}</tbody></table></div>'
+                 if rows else '<p class="empty">Keine USB-Dateisystemgeräte im aktuellen Inventar.</p>')
+        warnings = "".join(f'<li>{e(w)}</li>' for w in state.get("warnings", []))
+        if warnings:
+            warnings = f'<ul class="warn">{warnings}</ul>'
+        reasons = state.get("demo_reasons")
+        reason_html = kv("Sicherheitslogik", ", ".join(reasons)) if reasons else ""
+        if not state["demo"]:
+            reason_html += kv("Einbindungsdiagnose", state.get("mount_detail", "Nicht verfügbar"))
+            reason_html += kv("Mount-Prüfzeit", timestamp(state.get("mount_checked_at")))
+            reason_html += kv("Kapazitätsintervall", str(state.get("capacity_interval_hours",24))+" Stunden")
+            reason_html += kv("SMART-Intervall",str(state.get("smart_interval_hours",24))+" Stunden")
+            reason_html += kv("Energiezustandsintervall",str(state.get("power_interval_minutes",120))+" Minuten")
+            reason_html += kv("Standby-Ziel",str(state.get("standby_minutes",30))+" Minuten" if state.get("standby_timer_enabled") else "Nicht durch NCC gesetzt")
+            sd=state.get("smart_diagnostics",{})
+            smart_label={"starting":"Startet","monitoring":"Aktiv","disabled":"Deaktiviert","error":"Fehler","stopped":"Beendet"}.get(state.get("smart_state"),"Nicht bestätigt")
+            if state.get("smart_state")=="monitoring":
+                blocked=sum(r.get("smart_blocked",False) for r in state["roles"])
+                if blocked == 2:
+                    smart_label="Ausgesetzt (beide HDDs)"
+                elif blocked == 1:
+                    smart_label="Teilweise ausgesetzt"
+            reason_html += kv("SMART-Überwachung",smart_label)
+            if sd.get("message"):
+                reason_html += kv("SMART-Diagnose",sd["message"])
+            for role,label in (("source","Produktiv-HDD"),("backup","Backup-HDD")):
+                row=sd.get("roles",{}).get(role,{})
+                if row.get("detail"):
+                    reason_html += kv("SMART "+label,row["detail"])
+                if row.get("timer_detail"):
+                    reason_html += kv("Timer "+label,row["timer_detail"])
+            reason_html += kv("Produktiv-Blockgerät", state.get("selected_devices",{}).get("source") or "Nicht ausgewählt")
+            reason_html += kv("Backup-Blockgerät", state.get("selected_devices",{}).get("backup") or "Nicht ausgewählt")
+        buttons = "" if state["demo"] else ('<div class="actions"><form action="refresh" method="post">'
+                       '<button type="submit">Geräte neu erkennen</button></form>'
+                       '<a class="button" href="diagnostics.json" download="NCC_Diagnose.json">Diagnose herunterladen</a></div>')
+        admin_content = f'''<section class="card section"><h2>Hardwarediagnose</h2>
+            {kv("Kernel-Metadaten","Lesbar" if state["sysfs_ok"] else "Nicht verfügbar")}
+            {kv("udev-Datenbank","Lesbar" if state["udev_ok"] else "Nicht verfügbar")}
+            {kv("Produktiv-UUID",state["expected"]["source_uuid"] or "Nicht konfiguriert")}
+            {kv("Backup-UUID",state["expected"]["backup_uuid"] or "Nicht konfiguriert")}
+            {kv("Andere Geräte ausgeschlossen",state["non_usb_devices_excluded"])}
+            {reason_html}{warnings}{buttons}</section>
+            <section class="card section"><h2>Erkannte USB-Dateisystemgeräte</h2>
+            <p class="muted">Geräteidentität aus Kernel-/udev-Informationen. Die Einbindungsdiagnose steht oben.</p>{table}</section>'''
+    stale = " · Veraltet!" if state["stale"] else ""
+    if not state["demo"] and state.get("smart_state") in ("error","unknown","stopped") and state.get("mount_state")=="mounted":
+        smart_banner='<p class="warn">SMART-Überwachung nicht bestätigt. Keine produktiven Dateifreigaben.</p>'
+    elif any(r.get("smart_level") in ("critical","warning","stale") or r.get("smart_blocked") for r in state["roles"]):
+        smart_banner='<p class="warn">Achtung: Laufwerkszustand prüfen. Messwerte können veraltet sein.</p>'
+    else:
+        smart_banner=""
+    return f'''<!doctype html><html lang="de"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="60">
+    <title>NCC · {e(subtitle)}</title><style>{STYLE}</style></head>
+    <body><main><header><div class="brand"><div class="mark" aria-hidden="true">NC</div>
+    <div><h1>NAS Control Center</h1><p class="muted">{e(subtitle)} · v{e(state["version"])}</p></div></div>
+    <span class="badge {tone}">{e(badge)}</span></header>
+    {demo}<section class="hero {tone}"><h2>{e(state["headline"])}</h2><p>{e(state["message"])}</p>{smart_banner}
+    <span class="muted">Gerätestand: {e(timestamp(state["scan_at"]))}{e(stale)}</span></section>
+    <h2>Speicher</h2><div class="grid">{cards}</div>
+    <section class="card section"><h2>Zugriff und Backup</h2>{access}</section>
+    {admin_content}<footer>Prüfintervall {e(state["scan_interval_minutes"])} Minuten ·
+    Anzeige aus dem Zwischenspeicher · Keine Internetdienste</footer></main></body></html>'''.encode("utf-8")
+
+
+def status_text(state: dict) -> bytes:
+    lines = ["NCC – NAS Control Center", "SIMULATION" if state["demo"] else "DIAGNOSEVERSION",
+             state["headline"], state["message"], "", "Lesezugriff: " + ("erlaubt" if state["reads"] else "gesperrt"),
+             "Schreibzugriff: " + ("erlaubt" if state["writes"] else "gesperrt"),
+             "Stand (UTC): " + str(state["scan_at"] or "unbekannt")]
+    for role in state["roles"]:
+        lines += [f'{role["name"]}: {role["message"]}', f'  Freier Speicher: {capacity(role["free_bytes"])}', f'  Messzeit: {timestamp(role["measured_at"])}', f'  SMART: {role["smart"]}', f'  SMART-Messzeit: {timestamp(role.get("smart_at"))}', f'  Energiezustand: {role["power"]}', f'  Letzte Energiezustandsprüfung: {timestamp(role.get("power_at"))}']
+    return ("\n".join(lines)+"\n").encode("utf-8")

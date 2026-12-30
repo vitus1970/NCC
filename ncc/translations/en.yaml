@@ -1,0 +1,42 @@
+configuration:
+  source_uuid:
+    name: Source filesystem UUID
+    description: EXT4 filesystem UUID; leave empty for initial discovery.
+  backup_uuid:
+    name: Backup filesystem UUID
+    description: EXT4 filesystem UUID on a different physical USB disk.
+  scan_interval_minutes:
+    name: Scan interval (minutes)
+    description: Read kernel and udev metadata only; no direct disk I/O.
+  public_status_enabled:
+    name: Local user status
+    description: Enable the read-only local status server and separately enable its network port.
+  mount_enabled:
+    name: Enable read-only mounting
+    description: Confirm both block devices and filesystem UUIDs first; no client write access.
+  source_device:
+    name: Source block device
+    description: Select the USB block device matching the source UUID.
+  backup_device:
+    name: Backup block device
+    description: Select the USB block device matching the backup UUID, not the system disk.
+  capacity_interval_hours:
+    name: Capacity measurement interval (hours)
+    description: Measure once at startup and at this interval; HTTP serves cached results only.
+  smart_enabled:
+    name: Enable SMART monitoring
+    description: Only after confirmed read-only mounting; sleeping disks are skipped.
+  smart_interval_hours:
+    name: SMART interval (hours)
+    description: Initially and subsequently when disks are awake.
+  power_interval_minutes:
+    name: Power state check (minutes)
+    description: ATA power check; some USB bridges may wake disks.
+  standby_timer_enabled:
+    name: Set standby timer
+    description: Optional ATA firmware setting while disk is awake; test SMART first.
+  standby_minutes:
+    name: Standby inactivity (minutes)
+    description: 1–20 or 30–330 in steps of 30 minutes. Default 30.
+network:
+  8098/tcp: Optional local user status page

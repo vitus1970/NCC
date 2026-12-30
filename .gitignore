@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+dist/
+.ci/
+*.zip
+*.log
+.env
+.env.*
+!.env.example
+upload/
+uploads/
+NCC_Diagnose*.json
+diagnostics.json
+TESTERGEBNIS.txt
+.DS_Store

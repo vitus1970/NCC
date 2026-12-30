@@ -1,0 +1,97 @@
+# Entwicklungsplan und Sicherheitsanforderungen
+
+NCC ist für zwei eigenständig lesbare USB-HDDs gedacht, nicht für ein RAID.
+Die Produktiv-HDD hält die SMB-/Dateidaten; die zweite HDD enthält eine versionierte,
+lokale Sicherung. Ein Ausfall der Produktiv-HDD darf nicht automatisch dazu führen,
+dass die Backup-HDD versehentlich als Produktivlaufwerk benutzt wird.
+
+## Geplante Sicherheitsregeln
+
+| Zustand | Lesen | Schreiben |
+|---|---|---|
+| Start / Identität der Produktiv-HDD unbekannt | Nein | Nein |
+| Beide Laufwerke korrekt und erfolgreich verifiziert | Ja | Ja |
+| Backup-HDD fehlt, ist voll, nicht schreibbar, fehlerhaft oder unbestätigt | Ja, falls Produktiv-HDD sicher | Nein |
+| Überwachung nicht vertrauenswürdig | Nein | Nein |
+| Produktiv-HDD fehlt oder tatsächliche Einbindung ist unklar | Nein | Nein |
+| Fehler beseitigt, Sicherung noch nicht erneut verifiziert | Ja, falls Produktiv-HDD sicher | Nein |
+| Standby bei weiterhin gültigen gespeicherten Prüfergebnissen | unverändert | unverändert |
+
+Das Policy-Modell in 0.1.0 bildet diese Regeln ab; es ist **noch keine Schreibsperre
+für einen laufenden Dateidienst**. Das Produktionsprogramm 0.1.0 hat absichtlich
+gar keine Dateidienste.
+
+## Weitere Meilensteine
+
+1. **0.1.x: Geräteerkennung und Hardwarediagnose.** Berechtigungen prüfen,
+   ohne rohe Gerätedateien oder Datenpartitionen zu öffnen. Eindeutige UUIDs ermitteln.
+2. **Sichere Einbindung und Messwerte.** Geräteidentität und Mount-Identität vor allen Operationen
+   überprüfen; niemals in ein leeres Ersatzverzeichnis auf der System-SSD schreiben.
+   Freie Kapazität über Dateisystem-Messwerte, SMART-Kompatibilität der USB-SATA-Bridges
+   und Standby-Verhalten auf echter Hardware prüfen. Keine automatische Formatierung.
+3. **Versionierte Sicherung.** Getrennte Generationen, unveränderter letzter erfolgreicher Stand,
+   Verifikation von Inhalt bzw. Metadaten nach festgelegtem Verfahren, sichere Abbruchbehandlung.
+   Aufbewahrungsregeln, Platzreserve, Wiederherstellung und Löschfolgen vor Einsatz testen.
+4. **Dateizugriff.** SMB und gewünschter FTP-basierter Zugang (vorzugsweise FTPS oder SFTP;
+   kein unverschlüsseltes Internet-FTP). Verbindungsmanagement für die Sperre bestehender Clients,
+   offene Schreib-Handles und Hintergrundschreiben testen. Write-Gate auf tatsächlicher
+   Dateizugriffsebene durchsetzen; falls Sperre nicht sicher gewährleistet werden kann,
+   Dienste beenden statt nur Dashboard-Farbe oder Konfiguration zu ändern.
+5. **Ausfalltests am Pi.** Kabel abziehen, HDD voll, SMART-Fehler, falsche UUID, Neustart,
+   Stromausfall, Prozessabsturz, hängende USB-Bridge, Backup-Abbruch und Reconnect.
+   Nur nach verifizierter neuer Sicherung freigeben. Benutzerstatus auch ohne HA-Anmeldung,
+   später zusätzlich separate schreibgeschützte NAS-Status-Freigabe.
+
+## Geplante Laufwerksruhe
+
+- Passiver Metadatenstatus im 30-Minuten-Takt; künftig zusätzlich Ereignisse für Anschluss/Abzug,
+  damit diese Fehler nicht erst beim nächsten regelmäßigen Check bemerkt werden.
+- Ziel: 30 Minuten Inaktivität bis Standby, sofern USB-Hardware und Treiber dies ermöglichen.
+- Täglicher Sicherungslauf; SMART-/Kapazitätsprüfungen möglichst in einem geplanten aktiven Zeitfenster.
+- Gespeicherte Messwerte mit Zeitstempel statt bei jedem Browser-Aufruf eine HDD aufzuwecken.
+- Fehler, abgelaufene Messwerte und ausbleibende Überwachungs-Heartbeats blockieren Neuschreiben;
+  auch ein Ausfall der Überwachung selbst darf keine unkontrollierte Schreibfreigabe belassen.
+- Geplante vorläufige Schwellen im Modell: 26 Stunden bis Ablauf der Backup-Bestätigung
+  und Speicherplatzmessung, 32 Minuten bis Ablauf des passiven Überwachungsergebnisses,
+  5 % oder 1 GiB Platzreserve (der größere Wert); die endgültigen Werte werden vor dem
+  produktiven Einsatz bestätigt. Eine knappe Quellplatte erfordert einen sicheren Wartungsweg,
+  da der strikte Schreibschutz auch Löschungen blockiert.
+
+Eine tägliche Kopie lässt bei Totalausfall der Quellplatte seit dem letzten erfolgreichen Lauf
+neu geschriebene Daten möglicherweise verloren gehen. Sie ist nicht gleichbedeutend mit
+synchroner RAID-Redundanz. Beide HDDs vor Ort sind außerdem kein Schutz gegen Brand,
+Diebstahl oder gemeinsame Strom-/Hardwarefehler.
+
+
+## 0.2.0 – Umsetzung des Nur-Lese-Meilensteins
+
+Das eigene Mount-/Netzwerk-Namespace ist absichtlich nur im Worker. PID 1 entfernt SYS_ADMIN
+vor dem Start der Webinstanz; diese droppt Root und sämtliche aktiven Capabilities.
+Ein Root-geschützter, flüchtiger Snapshot enthält Laufwerksgeneration, Mount-ID und
+Kapazitätsmessung. Es gibt keine Steuerbefehle vom Webprozess an den Worker.
+Das schrittweise Freigabemodell ist weiterhin nur ein Policy-Modell, keine produktive
+Schreibfreigabe. Die spätere produktive Architektur muss Dateizugriff und Mount-Identität
+gemeinsam absichern; 0.2.0 soll nur die Hardware und Berechtigungen bestätigen.
+
+## 0.3.0 – SMART-/Energieüberwachung
+
+Ein dritter, netzwerkisolierter Hardwareprozess fragt ausschließlich die in 0.2.0
+bestätigten direkt formatierten SATA-HDDs via SAT ab. SYS_RAWIO ist für SG_IO
+ATA-Pass-through nötig. Der Prozess braucht SYS_ADMIN nur für das isolierte
+Netzwerk-Namespace und entfernt es vor Hardwarekommandos. Keine Web-Steuerkanäle.
+Fester, vor und nach der Operation validierter Blockgeräte-FD mit DISKSEQ;
+ein unbekannter Power-Mode führt nicht zu einer ungeschützten SMART-Abfrage.
+Root-Cache mit zeitlich begrenzter Kenntnis des Laufwerkszustands, separaten
+Zeitstempeln und nachvollziehbaren Fehlern. Timer ist opt-in, kein unmittelbarer
+Spindown. Der Status für Nutzer zeigt Messwerte und Warnungen, nicht interne
+Geräteinformationen. Durch den gescheiterten Test einer Bridge sollen keine weiteren
+unnötigen Hardwarezugriffe erfolgen. SMART ist eine zusätzliche, nicht hinreichende
+Bedingung in der später umzusetzenden Sicherungs-/Schreibfreigabe.
+
+## 0.3.1 – Korrektur der Kommandozeile
+
+Die JSON-Ausgabe mit Originaltext verwendet die dokumentierte Langform --json=o.
+Der vorangehende Selbsttest bewertet nur die Kommandozeilenargumente mit --help
+ohne Gerät; erfolgreiche Syntax bedeutet nicht, dass die USB-Bridge ATA unterstützt.
+Bei Abfragefehler werden smartctl-Meldungen begrenzt und nur in der Administration
+angezeigt; keine Erweiterung der Hardwareberechtigungen oder Fallback-Kommandos.
