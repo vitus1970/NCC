@@ -13,7 +13,7 @@ from mount_state import read_state, checked_capacity
 from smart_state import read_smart, checked_smart
 from smart import timer_code
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -159,11 +159,11 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.3.1, even when both private mounts are confirmed.
+        # No client file services in 0.3.2, even when both private mounts are confirmed.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
-        smart_state, smart_roles = checked_smart(smart_record,self.config,(a,b),mount_status,monotonic())
+        smart_state, smart_roles = checked_smart(smart_record,self.config,(a,b),mount_status,monotonic(),admin=admin)
         public_mount_text = {
             "mounted": "Schreibgeschützte Einbindung bestätigt. Keine Dateifreigaben.",
             "disabled": "Einbindung deaktiviert.",
@@ -305,6 +305,12 @@ def demo_view(scenario: str, admin: bool = False) -> dict:
                         smart_values={"temperature_c":29 if role["role"]=="source" else 26,"power_on_hours":12540,"reallocated":0,"pending":0,"uncorrectable":0},
                         power_at="2026-12-29T08:30:00+00:00",smart_at="2026-12-29T02:05:00+00:00",
                         timer_state="applied",timer_at="2026-12-29T02:05:00+00:00",
+                        standby_observation="standby_reported" if role["role"]=="backup" else "active_after_target",
+                        **({"block_io":{"state":"observed","scope":"timer",
+                            "baseline_at":"2026-12-29T02:05:00+00:00","sample_at":"2026-12-29T08:30:00+00:00",
+                            "duration_seconds":23100,"quiet_seconds":23100,"interval_seconds":1800,
+                            "interval_activity":False,"reads":0,"read_bytes":0,"writes":0,"written_bytes":0,
+                            "flushes":0,"discards":0,"in_flight":0}} if admin else {}),
                         message="Nur-Lese-Mount bestätigt (simuliert)")
     if admin:
         data.update({"sysfs_ok": True, "udev_ok": True, "warnings": [], "expected": {

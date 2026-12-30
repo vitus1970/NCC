@@ -11,17 +11,20 @@ from mount_state import read_state, checked_capacity, state_record, iso_now
 from privileges import restrict_caps, require_mount_profile, status_caps
 from smart import Runner
 from smart_state import write_smart
+from block_io import Tracker, read_counters, observation
 
 CAP_SYS_RAWIO=17
 
 class Worker:
-    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic):
+    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters):
         self.cfg=config
         self.runner=runner
         self.scanner=scanner
         self.mount_reader=mount_reader
         self.publish=publish
         self.clock=clock
+        self.io_reader=io_reader
+        self.io_trackers={}
         self.roles={}
         self.bindings={}
         self.devices={"source":config.source_device,"backup":config.backup_device}
@@ -44,7 +47,7 @@ class Worker:
         # This version deliberately supports only direct whole-disk SATA filesystems.
         for role,m in zip(self.devices,matches):
             if m.partition.device_type!="disk":
-                raise MountError("SMART 0.3.1 setzt direkt formatierte USB-SATA-HDDs voraus.")
+                raise MountError("SMART setzt direkt formatierte USB-SATA-HDDs voraus.")
             LinuxBackend.selected_path(bindings[role],self.devices[role])
         if self.bindings and bindings!=self.bindings:
             raise MountError("Laufwerksgeneration geändert; SMART gestoppt.")
@@ -55,6 +58,7 @@ class Worker:
             raise MountError("SMART-/Mount-Konfiguration nicht freigegeben.")
         self.bindings=self.verify()
         for role,b in self.bindings.items():
+            self.io_trackers[role]=Tracker()
             self.roles[role]={"binding":asdict(b),"power":"unknown","level":"unknown","values":{},
                               "timer_state":"pending" if self.cfg.standby_timer_enabled else "disabled"}
         self.record("monitoring","SMART-Überwachung gestartet.")
@@ -65,9 +69,25 @@ class Worker:
         self.verify()
         return reading
 
+    def sample_io(self,role,*,timer_baseline=False):
+        try:
+            values=self.io_reader(self.bindings[role])
+        except (OSError,ValueError):
+            values=None
+        sample=self.io_trackers[role].sample(values,self.clock(),timer_baseline=timer_baseline)
+        self.roles[role]["block_io"]=sample
+        if sample["state"]=="observed":
+            logging.info("%s: Block-I/O seit %s: %d Lese-, %d Schreib-, %d Flush-Vorgänge; %d min ohne beobachtete Aktivität.",
+                         role,"Timer" if sample["scope"]=="timer" else "Messbasis",sample["reads"],sample["writes"],sample["flushes"],sample["quiet_seconds"]//60)
+        elif sample["state"]=="unknown":
+            logging.info("%s: Passive Block-I/O-Zähler nicht verfügbar.",role)
+        return sample
+
     def tick(self):
         self.verify()
         for role,row in self.roles.items():
+            # Always passive, including when further ATA commands are blocked.
+            io=self.sample_io(role)
             if role in self.blocked:
                 continue
             now=self.clock()
@@ -104,6 +124,8 @@ class Worker:
                 row["timer_at"]=iso_now()
                 if timer.timer_ok:
                     row["timer_state"]="applied"
+                    # No ordinary I/O before the ACK is attributed to the timer window.
+                    io=self.sample_io(role,timer_baseline=True)
                 elif timer.power=="standby":
                     row["timer_state"]="pending"
                 else:
@@ -114,7 +136,9 @@ class Worker:
                         row["blocked"]=True
                         if row["level"] not in ("critical","warning"): row["level"]="unknown"
                 row.update(power=timer.power,power_at=row["timer_at"],power_mono=self.clock())
-            logging.info("%s: %s / SMART %s / Standby-Timer %s",role,row["power"],row["level"],row["timer_state"])
+            row["standby_observation"]=observation(row["power"],row["timer_state"],io,self.cfg.standby_minutes)
+            logging.info("%s: %s / SMART %s / Standby-Timer %s / Beobachtung %s",
+                         role,row["power"],row["level"],row["timer_state"],row["standby_observation"])
             if row.get("blocked") or row["level"] == "unknown" and r.power != "standby":
                 logging.warning("%s: %s",role,r.detail)
             self.record("monitoring","SMART-/Energiezustand zwischengespeichert.")

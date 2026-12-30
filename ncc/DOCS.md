@@ -1,27 +1,28 @@
-# NCC 0.3.1 – SMART und Standby
+# NCC 0.3.2 – Passive Standby-Diagnose
 
 **Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
 zur Verfügung stehen. Kein Formatieren, Reparieren oder Schreib-Mount.
 
-## Update von 0.3.0 (oder 0.2.0)
+## Update von 0.3.1 (oder früher)
 
 1. NCC stoppen.
 2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
    `/addons/ncc/` kopieren. Vorhandene Dateien ersetzen. Ordner, Slug und Konfiguration
    bleiben gleich. Insbesondere config.yaml, Dockerfile, apparmor.txt und app/ aktualisieren.
-3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.1 aktualisieren.
+3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.2 aktualisieren.
    Der Image-Build installiert smartmontools. Falls das Update nicht angezeigt wird,
    App-Store neu laden und erneut suchen.
 4. **Schutzmodus eingeschaltet lassen.** UUIDs und Blockgeräte entsprechen der bisherigen
    Konfiguration; kontrollieren, nicht auf die HAOS-Systemplatte umstellen.
    Nur-Lese-Einbindung eingeschaltet lassen. SMART-Überwachung aktivieren;
-   „Standby-Timer setzen“ zunächst **aus** lassen.
+   Bei bereits erfolgreich getesteter 0.3.1-Konfiguration darf der aktivierte
+   Standby-Timer beibehalten werden. Bei Neuinstallation zunächst **aus** lassen.
 5. Speichern und starten. Nach ca. einer Minute Administration öffnen. Bei langsamem
    USB-Adapter kann die Abfrage länger dauern oder mit einer Fehlermeldung abbrechen.
    Beide freien Kapazitäten wie bisher, SMART-Werte und zuletzt gemessene Energiezustände
    kontrollieren. Diagnose-JSON und Protokoll herunterladen.
-6. Erst nach erfolgreichem SMART-/Power-Mode-Test beider HDDs kann „Standby-Timer setzen“
+6. Nach erfolgreichem SMART-/Power-Mode-Test kann „Standby-Timer setzen“
    mit 30 Minuten aktiviert werden. Speichern, NCC neu starten. Timer wird je HDD nur
    einmal pro Start gesetzt, wenn sie wach und SMART unauffällig ist. Bei Standby wartet
    NCC auf einen späteren aktiven Zustand. Bei nicht unterstützter oder fehlgeschlagener
@@ -29,13 +30,49 @@ zur Verfügung stehen. Kein Formatieren, Reparieren oder Schreib-Mount.
 7. HDDs nicht benutzen. Nach dem nächsten Power-Mode-Intervall (Standard 120 Minuten)
    erneut Status und Messzeiten kontrollieren. Die Anzeige selbst greift nicht auf
    HDD-Messwerte zu, sondern liest nur den Cache. Falls ein USB-Gehäuse trotz Abfrage
-   aufwacht, SMART deaktivieren und mitteilen; keine erzwungenen Standby-Befehle.
+   aufwacht, Beobachtung mitteilen; keine erzwungenen Standby-Befehle.
+8. Nach mindestens einem vollen Energiezustands-Intervall (am besten zwei, Standard
+   2 bzw. 4 Stunden), beide I/O-Diagnoseabschnitte, Protokoll und Diagnose-JSON senden.
+   Nicht neu starten oder zwischenzeitlich SATA-Kommandos ausführen. Die Messbasis
+   beginnt bei jedem Neustart erneut.
 
 Bei Neuinstallation zuerst ohne Mount starten, die beiden UUIDs anhand der Inventarliste
 und passenden Blockgeräte auswählen. Erst dann Nur-Lese-Einbindung aktivieren.
 Die zwei bereits erfolgreich getesteten direkt EXT4-formatierten USB-SATA-HDDs sind
 die Zielgeräte für diesen SMART-Test. 0.3.1 verweigert SMART für partitionierte
 Dateisystemgeräte (Mount-Diagnose bleibt unabhängig verfügbar).
+
+## Neue passive I/O- und Standby-Diagnose ab 0.3.2
+
+Der bestehende SMART-Worker liest Linux-Kernel-Zähler in
+`/sys/class/block/<Gerät>/stat`, jeweils mit Abgleich von dev und diskseq vor
+und nach dem Lesen. Nur bei bestätigtem Nur-Lese-Mount und unveränderter
+Geräteidentität. Kein Öffnen von /dev für diese Statistik, keine neuen
+Capabilities, kein zusätzlicher Prozess oder ATA-Befehl. Die Messung läuft
+im bestehenden passiven Worker-Takt (maximal 30 Minuten, bei kleinerem
+konfiguriertem Scanintervall entsprechend kürzer).
+
+- Eine neue Messbasis entsteht bei Start bzw. nach erfolgreichem Timer-ACK.
+  Vor dem ersten Vergleich gibt es keine scheinbaren Nullwerte.
+- Lese-/Schreibvorgänge, Datenmengen (Kernel-Sektoren zu 512 Byte), Flush,
+  Discard und laufende I/O werden getrennt angezeigt. Die Werte sind Differenzen
+  gegenüber der Messbasis, nicht lebenslange Hardwarezähler.
+- Ein Rückgang eines kumulativen Zählers oder eine fehlgeschlagene Messung
+  verwirft die Messbasis; nach Wiederkehr gilt nur noch die neue Beobachtung.
+- „Ohne beobachtete Block-I/O“ ist eine konservative Dauer seit der letzten
+  Messbasis bzw. seit einem Messfenster mit Aktivität. Kein exakter Zeitpunkt
+  des letzten physischen Zugriffs. Eine Null-Differenz bestätigt keinen Standby:
+  ATA-/SCSI-Passthrough und USB-Bridge-Eigenaktivität sind nicht vollständig in
+  normalen Block-I/O-Zählern erkennbar.
+- Der Timer-ACK bestätigt nur die Annahme des Befehls. „Standby gemeldet“ ist
+  die letzte ATA-Energiezustandsantwort, kein mechanischer Nachweis.
+  „Aktiv trotz ruhigem Block-I/O-Fenster“ bedeutet: Vor der letzten
+  ATA-Abfrage war mindestens die Zielzeit ohne beobachtete Block-I/O vergangen.
+  Das ist ein Diagnosehinweis, kein Nachweis eines defekten Timers.
+- Die ausführlichen Zähler sind nur in der Administration und dem Admin-JSON
+  sichtbar. Benutzerstatus zeigt nur die letzte Standby-Beobachtung.
+- Weiterhin keine erzwungenen Standby-Befehle. Bei kritischem SMART wird kein
+  Timer gesetzt; Lese- und Schreibfreigaben bleiben gesperrt.
 
 ## Fehlerbehebung 0.3.1
 
@@ -168,14 +205,13 @@ python3 -m unittest discover -s tests -v
 Administration http://127.0.0.1:8099/; Benutzer http://127.0.0.1:8098/.
 Simulation bindet nur localhost und greift nicht auf Festplatten zu.
 
-174 automatisierte Tests einschließlich der 130 bisherigen Tests prüfen simulierte
-SMART-Antworten, Timer-Codierung, Identität, Mount-Gates, Intervallsteuerung,
-Sektorfehler, Standby, fehlende Werte, Cache und HTTP. Auf echter HAOS-Hardware wurden
-der korrigierte Aufruf für 0.3.1 noch nicht ausgeführt. In 0.3.0 wurden das
-Image, das AppArmor-Profil, die Nur-Lese-Mounts sowie der Start von smartctl 7.5
-bestätigt; die SMART-Aufrufe scheiterten mit Exitcode 1. Ob smartctl mit dem
-korrigierten Argument durch die beiden WD-USB-Bridges und Supervisor korrekt
-funktioniert, ist Gegenstand dieses Tests. Keine externe Sicherheitsprüfung.
+193 automatisierte Tests unter Python 3.12 prüfen zusätzlich die passive
+Kernelstatistik, Gerätegeneration, Messbasis, Zählerreset, fehlende Messungen,
+Flush/I/O-Aktivität, unveränderte ATA-Intervalle und Admin-Datenabgrenzung.
+Die SMART-Korrektur aus 0.3.1 wurde am Raspberry Pi bestätigt. Die neue
+passive Diagnostik ist noch nicht auf HAOS/ARM64 getestet. Der lokale Test
+verwendet simulierte Laufwerke, keinen realen smartctl-Aufruf und keine
+Container-Hardware. Keine externe Sicherheitsprüfung.
 
 ## Referenzen
 
@@ -184,3 +220,5 @@ funktioniert, ist Gegenstand dieses Tests. Keine externe Sicherheitsprüfung.
 - https://contributors.home-assistant.io/apps/reference/configuration/
 - https://contributors.home-assistant.io/apps/guides/hardware/
 - https://docs.kernel.org/admin-guide/ext4.html
+
+- https://docs.kernel.org/block/stat.html
