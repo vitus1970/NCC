@@ -41,7 +41,7 @@ jobs:
       - name: Echter smartctl-Syntax-Test ohne Laufwerke
         run: |
           docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
-            --entrypoint python3 ncc-ci:local -c 'from smart import Runner; r=Runner(); print(r.version()); r.preflight(30, True); print("SMART-Syntax-Selbsttest bestanden.")'
+            --entrypoint python3 ncc-ci:local -c 'from smart import Runner; r=Runner(); print(r.version()); r.preflight(30, True, True); print("SMART-Syntax-Selbsttest bestanden.")'
 
       - name: Installationspaket erstellen
         run: python3 scripts/package.py --test-log .ci/TESTERGEBNIS.txt

@@ -35,6 +35,8 @@ def argv(operation, fd, minutes=None):
         cmd += ["-H", "-A", "-i"]
     elif operation == "timer":
         cmd += ["-i", "-s", f"standby,{timer_code(minutes)}"]
+    elif operation == "standby_now":
+        cmd += ["-s", "standby,now"]
     elif operation != "power":
         raise ValueError("Unzulässige Hardwareoperation.")
     return cmd + [f"/proc/self/fd/{fd}"]
@@ -55,6 +57,7 @@ class Reading:
     values: dict | None = None
     detail: str = ""
     timer_ok: bool = False
+    standby_ok: bool = False
 
 
 def bounded_diagnostic(messages, output=""):
@@ -109,6 +112,13 @@ def parse(data, rc, operation):
         if re.search(r"Device is in STANDBY(?:_Y| \(OS\))? mode", output, re.I) or name in ("STANDBY","STANDBY_Y"):
             return Reading("standby", detail="Standby erkannt; weitere ATA-Abfragen übersprungen.")
         return Reading("unknown", detail="Energiesparzustand nicht eindeutig; weitere ATA-Abfragen übersprungen.")
+    if operation == "standby_now":
+        # The command's acknowledgment is not a post-command power reading.
+        # Do not publish a pre-command ACTIVE/IDLE report as current.
+        accepted = rc == 0 and bool(re.search(r"(?m)^Device placed in STANDBY mode\s*$", output))
+        return Reading("unknown", detail="Standby-Befehl angenommen; Spindelzustand nicht bestätigt."
+                       if accepted else "Direkter Standby-Befehl nicht bestätigt."+diagnostic,
+                       standby_ok=accepted)
     # A true SMART error can coexist with a successful power check.
     if re.search(r"(?m)^(?:Device is in (?:ACTIVE or IDLE|ACTIVE|IDLE(?:_[ABC])?) mode|Power mode (?:is|was):\s+(?:ACTIVE or IDLE|ACTIVE|IDLE(?:_[ABC])?))\s*$", output, re.I) or name in ("ACTIVE","IDLE","ACTIVE OR IDLE","ACTIVE/IDLE","IDLE_A","IDLE_B","IDLE_C"):
         power = "active_idle"
@@ -173,11 +183,14 @@ class Runner:
         if not m or tuple(map(int,m.groups())) < (7,3):
             raise RuntimeError("smartctl ab Version 7.3 erforderlich (sicherer Power-Mode-Abbruch).")
         return m.group(0).decode()
-    def preflight(self, minutes, timer_enabled):
+    def preflight(self, minutes, timer_enabled, test_enabled=False):
         """Check the syntax of the actual templates on the installed binary.
         All commands terminate at --help and contain NO device argument.
         """
-        for op in (("power","full","timer") if timer_enabled else ("power","full")):
+        operations = ["power", "full"]
+        if timer_enabled: operations.append("timer")
+        if test_enabled: operations.append("standby_now")
+        for op in operations:
             cmd=argv(op,0,minutes)[:-1]+["--help"]
             try:
                 p=subprocess.run(cmd,env=self.env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,

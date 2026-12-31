@@ -108,3 +108,17 @@ Spindelzustand sind unabhängig. Der Vergleich benutzt das vor einer
 ATA-Abfrage erfasste I/O-Fenster; Standby-Beobachtung bleibt eine historische
 Antwort mit Power-Messzeit. Öffentlich nur ausgewählte Zustandsinformationen.
 Die Diagnose hat keinen Einfluss auf Schreibfreigaben oder die Befehlsplanung.
+
+## 0.3.3 – Expliziter Einmal-Standby-Test
+
+Die zusätzliche feste SAT-Operation standby_now ist im SMART-Worker nur für
+die Backup-Rolle mit beanspruchter Testnummer erreichbar. Nach bestätigten
+privaten Nur-Lese-Mounts, Geräteidentität, aktuellem gesunden SMART und 30 min
+ruhigem Block-I/O-Fenster wird die Nummer in /data exklusiv beansprucht und
+durabel synchronisiert. Die AppArmor-Erweiterung ist auf die vierstelligen
+Markerdateien beschränkt. Keine HDD-Schreibzugriffe oder HTTP-Steuerkanäle.
+Erneuter passiver I/O-Vergleich unmittelbar vor der Aktion. Fehler, Timeout,
+Abbruch oder bereits beanspruchte ID lösen niemals eine Wiederholung aus.
+Ein angenommener Befehl ist kein Standby-Nachweis. Mindestens zwei Stunden
+keine Backup-ATA-Abfrage; danach zuerst Power-Mode ohne weitere ATA-Aktion.
+Der Test bleibt standardmäßig deaktiviert; keine Auswirkung auf Schreibfreigaben.

@@ -27,6 +27,10 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   /opt/ncc/ r,
   /opt/ncc/** r,
   /data/options.json r,
+  # Exclusive and durable one-shot claims; only the root hardware worker can
+  # create them (0600). Never on a mounted HDD.
+  /data/ r,
+  owner /data/ncc-standby-test-[0-9][0-9][0-9][0-9].lock rw,
   /run/ncc/ rw,
   /run/ncc/** rwk,
   /run/ncc-mounts/ rw,
