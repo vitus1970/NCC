@@ -47,7 +47,14 @@ class MountWorker:
         measured = {}
         now = self.clock()
         for role,mounted in self.mounted.items():
-            measured[role] = self.backend.measure(mounted) | {
+            logging.info("%s: Speicherplatzmessung START UTC=%s",role,iso_now())
+            try:
+                capacity = self.backend.measure(mounted)
+            except (OSError,RuntimeError,ValueError):
+                logging.warning("%s: Speicherplatzmessung FEHLER UTC=%s",role,iso_now())
+                raise
+            logging.info("%s: Speicherplatzmessung ENDE UTC=%s",role,iso_now())
+            measured[role] = capacity | {
                 "binding": asdict(mounted.binding), "mount_id": mounted.mount_id,
                 "measured_mono": now, "measured_at": iso_now(),
             }
@@ -72,7 +79,13 @@ class MountWorker:
             for role,binding in bindings.items():
                 if self.bindings() != bindings:
                     raise MountError("Laufwerkszuordnung änderte sich vor dem Mount.")
-                self.mounted[role] = self.backend.mount(role,binding,selected[role])
+                logging.info("%s: Nur-Lese-Mount START UTC=%s",role,iso_now())
+                try:
+                    self.mounted[role] = self.backend.mount(role,binding,selected[role])
+                except (OSError,RuntimeError,ValueError):
+                    logging.warning("%s: Nur-Lese-Mount FEHLER UTC=%s",role,iso_now())
+                    raise
+                logging.info("%s: Nur-Lese-Mount ENDE UTC=%s",role,iso_now())
             self.verify_pair()
             self._measure_pair()
             self.publish("mounted", "Beide EXT4-Dateisysteme schreibgeschützt eingebunden.", self.measured)
@@ -105,8 +118,10 @@ class MountWorker:
             self.cleanup()
 
     def cleanup(self):
+        if self.mounted: logging.info("Unmount START UTC=%s",iso_now())
         for err in self.backend.close():
             logging.error("Unmount: %s", err)
+        if self.mounted: logging.info("Unmount ENDE UTC=%s",iso_now())
         self.mounted.clear()
 
     def stop(self):

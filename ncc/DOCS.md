@@ -1,4 +1,4 @@
-# NCC 0.3.3 – Einmaliger Backup-Standby-Test
+# NCC 0.3.4 – Erweiterte Standby-Diagnose
 
 **Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
@@ -48,24 +48,24 @@ erhalten; bei neuen Optionen überprüfen. Im Hardwaretest keine automatischen
 Updates aktivieren. Ein Wechsel zu einem anderen Repository bzw. einer anderen
 Branch-URL kann eine andere App-ID ergeben: nicht als In-Place-Update behandeln.
 
-## Einmaliger Backup-Standby-Test (optional, 0.3.3)
+## Einmaliger Backup-Standby-Test (optional, 0.3.4)
 
 Dieser Hardwaretest soll klären, ob das USB-SATA-Gehäuse den direkten
 ATA-STANDBY-IMMEDIATE-Befehl unterstützt. Der zuvor gesetzte Firmware-Timer
 bleibt unverändert. Ein angenommener Befehl beweist noch keine ruhende Spindel.
 
-1. Über den Home-Assistant-Store auf 0.3.3 aktualisieren. Beide privaten
+1. Über den Home-Assistant-Store auf 0.3.4 aktualisieren. Beide privaten
    Nur-Lese-Mounts, richtige USB-Geräte und SMART überprüfen. Die bisherige
    Standby-Timer-Konfiguration kann beibehalten werden.
 2. In der Add-on-Konfiguration `backup_standby_test_id` (Backup-HDD:
-   einmalige Standby-Testnummer) von 0 auf 1 setzen, speichern, NCC neu
+   einmalige Standby-Testnummer) auf eine neue ID (z. B. 2 nach Test 1) setzen, speichern, NCC neu
    starten. 0 bedeutet deaktiviert. Verwende nur eine bisher unbenutzte
    Nummer (1–9999); eine verbrauchte Nummer wird nicht wiederholt.
 3. Die Backup-HDD muss beim letzten normalen Power-Test aktiv gemeldet
    und mit unauffälligem SMART (Messung nicht älter als 2 h, Sektorzähler
    explizit 0) bestätigt sein. Mindestens 30 Minuten ohne beobachtete
    normale Block-I/O und ohne laufende Operation sind erforderlich.
-   Der passive Scan prüft alle maximal 30 Minuten; der tatsächliche
+   Die passive I/O-Diagnose prüft standardmäßig alle 5 Minuten; der tatsächliche
    Ausführungszeitpunkt kann später liegen. Niemals beide HDDs parallel
    von anderen Add-ons oder Hostprozessen verwenden.
 4. In der Administration unter Backup-HDD → Einmaliger Backup-Standby-Test
@@ -73,13 +73,18 @@ bleibt unverändert. Ein angenommener Befehl beweist noch keine ruhende Spindel.
    wird. Es ist möglich, dass der Test wegen unbekannter Messwerte, I/O oder
    fehlerhafter Gesundheit nicht ausgeführt wird. Bei fehlgeschlagener oder
    unsicherer Ausführung gibt es keine Wiederholung.
-5. Nach dem Befehl mindestens 120 Minuten keine ATA-/SMART-Abfrage durch NCC
-   an die Backup-HDD (und mindestens das normale Power-Intervall). Beobachte
+5. Nach dem Befehl mindestens die konfigurierte Ruhephase (Standard 12 Stunden)
+   keine ATA-/SMART-Abfrage durch NCC an die Backup-HDD. Der früheste nächste
+   Abfragezeitpunkt steht in der Administration. Beobachte
    die HDD möglichst direkt: Geräusch, Vibration oder Leistungsaufnahme,
    nicht nur LED. Nicht neu starten oder andere Hardwarekommandos ausführen.
+   Der Neustart unterbricht das Beobachtungsfenster; die Test-ID bleibt verbraucht.
+   Die Speicherplatzmessung ist unabhängig (24 h Standard); ein kürzeres Intervall
+   kann während der Ruhephase zu einem Dateisystemzugriff führen.
    Die Produktiv-HDD wird weiterhin regulär überwacht und erhält niemals
    den direkten Standby-Befehl.
-6. Erst nach diesem Fenster folgt eine reguläre, abgesicherte Energieabfrage
+6. Erst nach diesem Fenster folgt eine abgesicherte Energieabfrage (auch wenn das
+   reguläre Power-Intervall länger ist)
    ohne vollständige SMART-Messung oder unmittelbares Setzen des Timers.
    Das Ergebnis erscheint separat unter dem Test. Auch diese Abfrage kann
    die HDD bei manchen USB-Bridges wecken. Protokoll und Diagnose-JSON
@@ -98,13 +103,13 @@ Festplatteninhalte werden auf GitHub übertragen. Keine erweiterten
 Linux-Capabilities und keine Schreib-Mounts; AppArmor erlaubt nur die
 präzise benannten privaten Marker. Keine Testauslösung über HTTP.
 
-## Manuelles Update von 0.3.2 (oder früher; nur als Rückfallweg)
+## Manuelles Update von 0.3.3 (oder früher; nur als Rückfallweg)
 
 1. NCC stoppen.
 2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
    `/addons/ncc/` kopieren. Vorhandene Dateien ersetzen. Ordner, Slug und Konfiguration
    bleiben gleich. Insbesondere config.yaml, Dockerfile, apparmor.txt und app/ aktualisieren.
-3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.3 aktualisieren.
+3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.4 aktualisieren.
    Der Image-Build installiert smartmontools. Falls das Update nicht angezeigt wird,
    App-Store neu laden und erneut suchen.
 4. **Schutzmodus eingeschaltet lassen.** UUIDs und Blockgeräte entsprechen der bisherigen
@@ -121,12 +126,12 @@ präzise benannten privaten Marker. Keine Testauslösung über HTTP.
    einmal pro Start gesetzt, wenn sie wach und SMART unauffällig ist. Bei Standby wartet
    NCC auf einen späteren aktiven Zustand. Bei nicht unterstützter oder fehlgeschlagener
    Power-Abfrage keine ungeschützten Folgeabfragen.
-7. HDDs nicht benutzen. Nach dem nächsten Power-Mode-Intervall (Standard 120 Minuten)
+7. HDDs nicht benutzen. Nach dem nächsten Power-Mode-Intervall (Standard 1440 Minuten)
    erneut Status und Messzeiten kontrollieren. Die Anzeige selbst greift nicht auf
    HDD-Messwerte zu, sondern liest nur den Cache. Falls ein USB-Gehäuse trotz Abfrage
    aufwacht, Beobachtung mitteilen; keinen ungeschützten Hardwarebefehl ausführen.
 8. Nach mindestens einem vollen Energiezustands-Intervall (am besten zwei, Standard
-   2 bzw. 4 Stunden), beide I/O-Diagnoseabschnitte, Protokoll und Diagnose-JSON senden.
+   24 bzw. 48 Stunden), beide I/O-Diagnoseabschnitte, Protokoll und Diagnose-JSON senden.
    Nicht neu starten oder zwischenzeitlich SATA-Kommandos ausführen. Die Messbasis
    beginnt bei jedem Neustart erneut.
 
@@ -179,6 +184,33 @@ der Log enthalten bei Fehlern begrenzte, bereinigte smartctl-Meldungen.
 Bei ausgesetzten ATA-Abfragen wird das klar im Status angezeigt. Es werden
 keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
 
+## Erweiterte Diagnose in 0.3.4
+
+- Passives Block-I/O und optionale SCSI-Zähler alle fünf Minuten, ohne Blockgeräte
+  zu öffnen. Die SCSI-Zähler iorequest_cnt, iodone_cnt, ioerr_cnt werden nur aus
+  der passenden Kernel-Gerätegeneration unter /sys/class/block gelesen.
+  Fehlende, nicht lesbare oder unplausible Zähler gelten als unbekannt, nicht als
+  null. Bei Reset neue Basis. SCSI-Summen können auch ATA-Passthrough enthalten;
+  sie erfassen nicht zwingend jeden USB-Befehl und benennen keinen Verursacher.
+- Die Diagnose enthält die letzten 32 SCSI-Änderungsfenster pro HDD, außerdem die
+  letzten 24 smartctl-Aufrufe je HDD mit Operationsart, Start, Ende, Ergebnis,
+  SCSI-Differenz im Befehlsfenster (falls verfügbar). Eine Differenz kann auch
+  gleichzeitige externe Aktivität enthalten. Die letzten Messungen bleiben
+  flüchtig, werden beim Neustart verworfen und sind nur in der Administration
+  verfügbar. Eine fehlende Differenz ist kein Beweis für null Befehle.
+- Im Log werden die von NCC gestarteten smartctl-Operationen sowie Mount,
+  Kapazitätsmessung und Unmount mit Zeitstempeln protokolliert.
+  Der nächste geplante frühestmögliche ATA-/SMART-Zugriff und die nächste
+  Kapazitätsmessung werden pro Rolle angezeigt. Alle Zeiten UTC; tatsächliche
+  Ausführung kann bis zum nächsten Prüfzyklus später erfolgen. Der Einmaltest
+  kann früher fällig sein, muss aber sichere Voraussetzungen erfüllen.
+- Eine Messung "Aktiv / Idle" nach dem Test beweist nicht, ob die HDD davor
+  schlief oder erst durch die Power-Abfrage geweckt wurde. Bei beobachtetem
+  Wiederanlaufen möglichst die Uhrzeit notieren (Geräusch/Vibration oder
+  Leistungsmessung), nicht sofort aktiv abfragen. Die Ruhephase verhindert
+  nur NCC-ATA-/SMART-Aufrufe an die Backup-HDD, nicht externe Host-Kommandos
+  oder die unabhängige Kapazitätsmessung.
+
 ## Optionen
 
 | Option | Zweck | Standard |
@@ -190,7 +222,10 @@ keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
 | capacity_interval_hours | Speicherplatzmessung bei Start und anschließend | 24 h |
 | smart_enabled | SMART- und Energiezustands-Überwachung zusammen | true bei bestätigten Mounts |
 | smart_interval_hours | vollständige SMART-Messung, initial und bei aktiver HDD erneut fällig | 24 h |
-| power_interval_minutes | minimale Zeit zwischen ATA-Power-Mode-Prüfungen | 120 min |
+| source_power_interval_minutes | normale Power-Abfrage der Produktiv-HDD | 1440 min |
+| backup_power_interval_minutes | normale Power-Abfrage der Backup-HDD | 1440 min |
+| passive_io_interval_minutes | nur Block-I/O- und verfügbare SCSI-Kernel-Zähler | 5 min |
+| backup_standby_hold_hours | Abfragesperre nach einmaligem Test (1–24 h) | 12 h |
 | standby_timer_enabled | optionaler ATA-Firmwarebefehl zum Einstellen des Timers | false |
 | standby_minutes | Inaktivitätszeit des ATA-Timers | 30 min |
 | backup_standby_test_id | Einmaliger Backup-Standby-Test (0 = aus; 1–9999 = unbenutzte ID) | 0 |
@@ -199,8 +234,12 @@ keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
 Zulässige Standby-Zeit: 1–20 Minuten oder 30–330 Minuten in 30-Minuten-Schritten.
 Die ATA-Kodierung erlaubt nicht jede beliebige Minutenzahl. Eine ungültige Konfiguration
 wird fail-closed abgewiesen. Die erste vollständige SMART-Abfrage folgt nach bestätigtem
-Mount. Danach wird bei fälliger SMART-Messung das nächste Energiezustands-Prüffenster
-genutzt; bei Standby wird die volle Messung bis zu einem späteren Fenster verschoben.
+Mount. Danach werden die getrennten Power- sowie SMART-Intervalle je Rolle berücksichtigt.
+Eine fällige SMART-Abfrage enthält die Power-Prüfung; dadurch entstehen nicht zwei
+Kommandos im selben Prüfzyklus. Im Standby wird die Messung übersprungen; erneuter
+Versuch erst zum nächsten regulären Power- oder SMART-Fenster.
+Das alte gemeinsame Feld power_interval_minutes wird nicht mehr verwendet; nach
+Update die neuen Felder kontrollieren (je 1440 min als Standard statt 120 min).
 Ausbleibende Messungen werden nach spätestens zwei SMART-Intervallen als veraltet
 gekennzeichnet. Bei Power-Abfragefehler/fehlender Power-Mode-Unterstützung werden
 weitere ATA-Abfragen für das betroffene Laufwerk bis zum Neustart ausgesetzt.

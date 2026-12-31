@@ -1,6 +1,7 @@
 """Separate hardware process: no listener, no HTTP control channel, no mounts."""
 from __future__ import annotations
 from dataclasses import asdict
+from datetime import datetime, timedelta
 import logging
 import signal
 from threading import Event
@@ -12,12 +13,13 @@ from privileges import restrict_caps, require_mount_profile, status_caps
 from smart import Runner
 from smart_state import write_smart
 from block_io import Tracker, read_counters, observation
-from standby_test import Claims, QUIET_SECONDS, HOLD_SECONDS, SMART_MAX_AGE
+from standby_test import Claims, QUIET_SECONDS, SMART_MAX_AGE
+from scsi_io import Tracker as ScsiTracker, read_counters as read_scsi, delta as scsi_delta
 
 CAP_SYS_RAWIO=17
 
 class Worker:
-    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters,claims=None):
+    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters,claims=None,scsi_reader=read_scsi):
         self.cfg=config
         self.runner=runner
         self.scanner=scanner
@@ -26,6 +28,8 @@ class Worker:
         self.clock=clock
         self.io_reader=io_reader
         self.io_trackers={}
+        self.scsi_reader=scsi_reader
+        self.scsi_trackers={}
         self.claims=claims if claims is not None else Claims()
         self.test_finished=False
         self.test_claimed=False
@@ -37,9 +41,50 @@ class Worker:
         self.blocked=set()
         self.last_query={}
         self.last_full={}
+        self.last_full_attempt={}
         self.failed=False
 
+    def regular_deadline(self,role):
+        now=self.clock()
+        power=self.last_query.get(role,now-self.cfg.power_interval(role)*60)+self.cfg.power_interval(role)*60
+        interval=self.cfg.smart_interval_hours*3600
+        if role not in self.last_full or now-self.last_full[role]>=interval:
+            # A skipped full read is retried at a normal power slot or at the next
+            # SMART interval, never by polling rapidly while the disk sleeps.
+            smart=self.last_full_attempt.get(role,now-interval)+interval
+        else:
+            smart=self.last_full[role]+interval
+        return min(power,smart)
+
+    def deadline_iso(self,deadline):
+        return (datetime.fromisoformat(iso_now())+
+                timedelta(seconds=max(0,deadline-self.clock()))).isoformat(timespec="seconds")
+
+    def update_schedule(self,role,row):
+        if role in self.blocked:
+            row["next_ata_at"]=None
+            row["next_ata_kind"]="blocked"
+            return
+        if role=="backup" and self.test_post_pending:
+            row["next_ata_at"]=row["standby_test"].get("hold_until") or self.deadline_iso(self.test_hold_until)
+            row["next_ata_kind"]="post_test"
+            return
+        deadline=self.regular_deadline(role)
+        kind="regular"
+        if role=="backup" and not self.test_finished and self.cfg.backup_standby_test_id:
+            test=row.get("standby_test",{})
+            io=row.get("block_io",{})
+            if test.get("state") in ("waiting_io","ready") and io.get("state") in ("baseline","observed"):
+                earliest=self.clock()+max(0,QUIET_SECONDS-io.get("quiet_seconds",0))
+                if earliest<deadline:
+                    deadline,kind=earliest,"possible_test"
+        row["next_ata_at"]=self.deadline_iso(deadline)
+        row["next_ata_kind"]=kind
+
     def record(self,state,message):
+        if state=="monitoring":
+            for role,row in self.roles.items():
+                self.update_schedule(role,row)
         data=state_record(state,message,self.roles if state=="monitoring" else {})
         data["heartbeat_mono"]=self.clock()
         self.publish(data)
@@ -65,7 +110,8 @@ class Worker:
         self.bindings=self.verify()
         for role,b in self.bindings.items():
             self.io_trackers[role]=Tracker()
-            self.roles[role]={"binding":asdict(b),"power":"unknown","level":"unknown","values":{},
+            self.scsi_trackers[role]=ScsiTracker()
+            self.roles[role]={"binding":asdict(b),"power":"unknown","level":"unknown","values":{},"command_history":[],
                               "timer_state":"pending" if self.cfg.standby_timer_enabled else "disabled"}
         request_id=self.cfg.backup_standby_test_id
         test={"id":request_id,"state":"disabled" if not request_id else "waiting_health"}
@@ -84,9 +130,44 @@ class Worker:
         if operation=="standby_now" and (role!="backup" or not self.test_claimed):
             raise MountError("Direkter Standby nur für die bestätigte Backup-HDD mit verbrauchter Testnummer.")
         self.verify()
-        reading=self.runner.run(operation,self.bindings[role],self.devices[role],minutes)
-        self.verify()
-        return reading
+        row=self.roles[role]
+        before=self.scsi_values(role)
+        event={"operation":operation,"start_at":iso_now()}
+        if minutes is not None:
+            event["minutes"]=minutes
+        row["command_history"].append(event)
+        row["command_history"]=row["command_history"][-24:]
+        logging.info("%s: ATA START %s UTC=%s",role,operation,event["start_at"])
+        try:
+            reading=self.runner.run(operation,self.bindings[role],self.devices[role],minutes)
+            self.verify()
+            event.update(result=reading.power,smart=reading.level,
+                         timer_ack=reading.timer_ok,standby_ack=reading.standby_ok)
+            return reading
+        except (OSError,RuntimeError,ValueError):
+            event["result"]="error"
+            raise
+        finally:
+            event["end_at"]=iso_now()
+            event["scsi_delta"]=scsi_delta(before,self.scsi_values(role))
+            logging.info("%s: ATA ENDE %s UTC=%s Ergebnis=%s SCSI-Fenster=%s",
+                         role,operation,event["end_at"],event.get("result","error"),event["scsi_delta"])
+
+    def scsi_values(self,role):
+        try:
+            return self.scsi_reader(self.bindings[role])
+        except (OSError,ValueError):
+            return None
+
+    def sample_scsi(self,role):
+        sample=self.scsi_trackers[role].sample(self.scsi_values(role),self.clock())
+        prior=self.roles[role].get("scsi_io",{}).get("state")
+        self.roles[role]["scsi_io"]=sample
+        if sample["state"]=="observed" and any(sample["interval"].values()):
+            logging.info("%s: passive SCSI-Zähler geändert: %s",role,sample["interval"])
+        elif prior!=sample["state"] and sample["state"]=="unknown":
+            logging.info("%s: passive SCSI-Zähler nicht verfügbar.",role)
+        return sample
 
     def sample_io(self,role,*,timer_baseline=False):
         try:
@@ -94,36 +175,41 @@ class Worker:
         except (OSError,ValueError):
             values=None
         sample=self.io_trackers[role].sample(values,self.clock(),timer_baseline=timer_baseline)
+        prior=self.roles[role].get("block_io",{}).get("state")
         self.roles[role]["block_io"]=sample
-        if sample["state"]=="observed":
+        if sample["state"]=="observed" and sample["interval_activity"]:
             logging.info("%s: Block-I/O seit %s: %d Lese-, %d Schreib-, %d Flush-Vorgänge; %d min ohne beobachtete Aktivität.",
                          role,"Timer" if sample["scope"]=="timer" else "Messbasis",sample["reads"],sample["writes"],sample["flushes"],sample["quiet_seconds"]//60)
-        elif sample["state"]=="unknown":
+        elif sample["state"]=="unknown" and prior!="unknown":
             logging.info("%s: Passive Block-I/O-Zähler nicht verfügbar.",role)
         return sample
+
+    def test_readiness(self,row,io):
+        if "backup" in self.blocked:
+            return "blocked"
+        now=self.clock()
+        vals=row.get("values",{})
+        if (row["level"]!="ok" or not fresh(row.get("smart_mono"),now,SMART_MAX_AGE)
+                or any(type(vals.get(k)) is not int or vals[k]!=0
+                       for k in ("reallocated","pending","uncorrectable"))):
+            return "waiting_health"
+        # Test eligibility retains the stricter 2 h freshness bound, even if
+        # normal power polling has a 24 h interval. Never use day-old health.
+        if (row["power"]!="active_idle" or not fresh(row.get("power_mono"),now,
+                 min(SMART_MAX_AGE,self.cfg.power_interval("backup")*60+180))):
+            return "waiting_power"
+        if (io.get("state")!="observed" or io.get("interval_activity") is not False
+                or io.get("in_flight")!=0 or io.get("quiet_seconds",0)<QUIET_SECONDS):
+            return "waiting_io"
+        return "ready"
 
     def maybe_test_backup(self,row,io):
         """One additional guarded command, only after an explicit durable request."""
         if not self.cfg.backup_standby_test_id or self.test_finished:
             return False
         test=row["standby_test"]
-        if "backup" in self.blocked:
-            test["state"]="blocked"
-            return False
-        now=self.clock()
-        vals=row.get("values",{})
-        if (row["level"]!="ok" or not fresh(row.get("smart_mono"),now,SMART_MAX_AGE)
-                or any(type(vals.get(k)) is not int or vals[k]!=0
-                       for k in ("reallocated","pending","uncorrectable"))):
-            test["state"]="waiting_health"
-            return False
-        if (row["power"]!="active_idle" or not fresh(row.get("power_mono"),now,
-                                                   self.cfg.power_interval_minutes*60+180)):
-            test["state"]="waiting_power"
-            return False
-        if (io.get("state")!="observed" or io.get("interval_activity") is not False
-                or io.get("in_flight")!=0 or io.get("quiet_seconds",0)<QUIET_SECONDS):
-            test["state"]="waiting_io"
+        test["state"]=self.test_readiness(row,io)
+        if test["state"]!="ready":
             return False
 
         self.verify()
@@ -150,9 +236,10 @@ class Worker:
             logging.warning("backup: Standby-Test abgebrochen (I/O oder Messung geändert).")
             return True
 
-        test.update(state="attempting",command_at=iso_now(),hold_minutes=HOLD_SECONDS//60)
+        hold_seconds=self.cfg.backup_standby_hold_hours*3600
+        test.update(state="attempting",command_at=iso_now(),hold_minutes=hold_seconds//60)
         logging.info("backup: einmaliger Standby-Test %d; anschließend mindestens %d min keine ATA-Abfrage.",
-                     test["id"],HOLD_SECONDS//60)
+                     test["id"],hold_seconds//60)
         self.record("monitoring","Einmaliger Backup-Standby-Test wird ausgeführt.")
         self.test_claimed=True
         try:
@@ -160,8 +247,10 @@ class Worker:
         finally:
             self.test_claimed=False
         now=self.clock()
+        self.sample_scsi("backup")
         self.last_query["backup"]=now
-        self.test_hold_until=now+HOLD_SECONDS
+        self.test_hold_until=now+hold_seconds
+        test["hold_until"]=self.deadline_iso(self.test_hold_until)
         test["detail"]=r.detail
         if r.standby_ok:
             test["state"]="accepted"
@@ -187,6 +276,7 @@ class Worker:
         for role,row in self.roles.items():
             # Always passive, including when further ATA commands are blocked.
             io=self.sample_io(role)
+            self.sample_scsi(role)
             if role=="backup":
                 if self.maybe_test_backup(row,io):
                     continue
@@ -195,10 +285,12 @@ class Worker:
             if role in self.blocked:
                 continue
             now=self.clock()
-            if role in self.last_query and now-self.last_query[role]<self.cfg.power_interval_minutes*60:
+            post_test = role=="backup" and self.test_post_pending
+            # An explicit post-test reading is due at the end of the hold,
+            # even if the configured normal power interval is much longer.
+            if not post_test and now<self.regular_deadline(role):
                 continue
             full=role not in self.last_full or now-self.last_full[role]>=self.cfg.smart_interval_hours*3600
-            post_test = role=="backup" and self.test_post_pending
             # First reading after the quiet observation window is power-only.
             if post_test: full=False
             operation="full" if full else "power"
@@ -208,9 +300,12 @@ class Worker:
             row.update(power=r.power,power_at=at,power_mono=now,detail=r.detail)
             if post_test:
                 self.test_post_pending=False
+                if role not in self.last_full or now-self.last_full[role]>=self.cfg.smart_interval_hours*3600:
+                    self.last_full_attempt[role]=now
                 row["standby_test"].update(post_power=r.power,post_at=at)
                 logging.info("backup: erste Energiezustandsprüfung nach Standby-Test: %s",r.power)
             if full:
+                self.last_full_attempt[role]=now
                 row["smart_attempt_at"]=at
                 if r.power=="active_idle":
                     self.last_full[role]=now
@@ -230,7 +325,8 @@ class Worker:
                 row["blocked"]=True
                 if row["level"] not in ("critical","warning"): row["level"]="unknown"
                 if row["timer_state"]=="pending": row["timer_state"]="unsupported"
-            if not post_test and r.power=="active_idle" and row["timer_state"]=="pending" and row["level"]=="ok":
+            if (not post_test and r.power=="active_idle" and row["timer_state"]=="pending"
+                    and row["level"]=="ok" and fresh(row.get("smart_mono"),now,SMART_MAX_AGE)):
                 timer=self.command(role,"timer",self.cfg.standby_minutes)
                 row["timer_at"]=iso_now()
                 if timer.timer_ok:
@@ -247,6 +343,11 @@ class Worker:
                         row["blocked"]=True
                         if row["level"] not in ("critical","warning"): row["level"]="unknown"
                 row.update(power=timer.power,power_at=row["timer_at"],power_mono=self.clock())
+                self.last_query[role]=self.clock()
+            # Refresh the waiting label immediately after a new successful SMART/power
+            # result; do not make the user wait for the next passive tick.
+            if role=="backup" and self.cfg.backup_standby_test_id and not self.test_finished:
+                row["standby_test"]["state"]=self.test_readiness(row,io)
             row["standby_observation"]=observation(row["power"],row["timer_state"],io,self.cfg.standby_minutes)
             logging.info("%s: %s / SMART %s / Standby-Timer %s / Beobachtung %s",
                          role,row["power"],row["level"],row["timer_state"],row["standby_observation"])
@@ -285,7 +386,7 @@ def main():
             return 0
         worker.start()
         worker.tick()
-        tick=min(cfg.scan_interval_minutes,cfg.power_interval_minutes,30)*60
+        tick=cfg.passive_io_interval_minutes*60
         while not stop.wait(tick):
             worker.tick()
         worker.record("stopped","SMART-Überwachung beendet.")

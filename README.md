@@ -1,14 +1,15 @@
 # NCC – NAS Control Center
 
 Öffentliches Entwicklungsrepository für ein schlankes NAS-Add-on für Home Assistant OS
-auf dem Raspberry Pi 5. Aktueller Stand: **0.3.3** (Hardware-Testversion).
+auf dem Raspberry Pi 5. Aktueller Stand: **0.3.4** (Hardware-Testversion).
 Die Versionsnummer des Add-ons wird in [ncc/config.yaml](ncc/config.yaml) gepflegt.
 
 ## Stand und Sicherheit
 
 - Zwei separat lesbare, per USB angeschlossene EXT4-Datenträger (Produktiv-HDD und Backup-HDD).
 - Bestätigte, private Nur-Lese-Mounts, freier Speicherplatz und getrennte SMART-/Power-Überwachung.
-- Passive Block-I/O-Zähler und Standby-Beobachtung ohne zusätzliche Festplattenkommandos.
+- Passive Block-I/O- und optionale SCSI-Zähler (5 min), Zeitfenster und ATA-Befehlsprotokoll.
+- Getrennte Power-Intervalle (je 24 h), konfigurierbare Ruhephase beim Standby-Test (12 h).
 - Optionaler, standardmäßig deaktivierter Einmal-Standby-Test ausschließlich für die Backup-HDD.
 - SMB, FTP, Backup-Läufe und eine produktive Schreibfreigabe sind noch nicht implementiert.
 - Der Betrieb bleibt lokal; GitHub wird ausschließlich für Entwicklung, Tests und Bereitstellung verwendet.

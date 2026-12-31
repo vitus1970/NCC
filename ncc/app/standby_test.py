@@ -9,7 +9,6 @@ import stat
 
 DATA_ROOT = Path("/data")
 QUIET_SECONDS = 30 * 60
-HOLD_SECONDS = 120 * 60
 SMART_MAX_AGE = 2 * 3600
 
 

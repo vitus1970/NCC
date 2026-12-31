@@ -1,5 +1,5 @@
 name: "NCC – NAS Control Center"
-version: "0.3.3"
+version: "0.3.4"
 slug: "ncc"
 description: "Read-only USB drive mounting, SMART and standby diagnostics (no file sharing yet)"
 arch:
@@ -32,7 +32,10 @@ options:
   capacity_interval_hours: 24
   smart_enabled: true
   smart_interval_hours: 24
-  power_interval_minutes: 120
+  source_power_interval_minutes: 1440
+  backup_power_interval_minutes: 1440
+  passive_io_interval_minutes: 5
+  backup_standby_hold_hours: 12
   standby_timer_enabled: false
   standby_minutes: 30
   backup_standby_test_id: 0
@@ -47,7 +50,10 @@ schema:
   capacity_interval_hours: int(1,168)
   smart_enabled: bool
   smart_interval_hours: int(1,168)
-  power_interval_minutes: int(30,1440)
+  source_power_interval_minutes: int(30,1440)
+  backup_power_interval_minutes: int(30,1440)
+  passive_io_interval_minutes: int(5,30)
+  backup_standby_hold_hours: int(1,24)
   standby_timer_enabled: bool
   standby_minutes: int(1,330)
   backup_standby_test_id: int(0,9999)

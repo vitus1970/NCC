@@ -22,11 +22,11 @@ def capacity(n) -> str:
     return f"{n} B"
 
 
-def timestamp(value) -> str:
+def timestamp(value, *, seconds=False) -> str:
     if not value:
         return "Noch nicht gemessen"
     try:
-        return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M UTC")
+        return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M:%S UTC" if seconds else "%d.%m.%Y %H:%M UTC")
     except (ValueError, TypeError):
         return "Unbekannt"
 
@@ -74,6 +74,7 @@ STANDBY_TEST_LABELS={
     "waiting_health":"Wartet auf aktuelles, unauffälliges SMART",
     "waiting_power":"Wartet auf bestätigten aktiven Zustand",
     "waiting_io":"Wartet auf 30 min ohne beobachtete Block-I/O",
+    "ready":"Voraussetzungen erfüllt; nächster passiver Prüfzyklus",
     "blocked":"ATA-Abfragen ausgesetzt; kein Test",
     "claim_error":"Testnummer nicht sicher speicherbar; kein Befehl",
     "consumed":"Testnummer bereits verbraucht; keine Wiederholung",
@@ -93,7 +94,9 @@ def standby_test_details(test):
     if test.get("command_at"):
         extra += kv("Testzeit",timestamp(test["command_at"]))
     if state in ("accepted","already_standby") and not test.get("post_at"):
-        extra += kv("Beobachtungsfenster",f'Mindestens {test.get("hold_minutes",120)} min ohne ATA-Abfrage')
+        extra += kv("Beobachtungsfenster",f'Mindestens {test.get("hold_minutes",720)} min ohne ATA-Abfrage')
+        if test.get("hold_until"):
+            extra += kv("ATA-Abfragesperre bis frühestens",timestamp(test["hold_until"],seconds=True))
         extra += '<p class="muted">Jetzt Laufwerk äußerlich prüfen. Nicht neu starten; ACK ist kein Nachweis der Spindeldrehzahl.</p>'
     if test.get("post_at"):
         labels={"standby":"Standby gemeldet","active_idle":"Aktiv / Idle","unknown":"Unbekannt","unsupported":"Nicht unterstützt"}
@@ -103,6 +106,40 @@ def standby_test_details(test):
         extra += kv("Befehlsdiagnose",test["detail"])
     return extra
 
+
+def scsi_details(scsi):
+    extra='<h3 style="margin-top:16px">Passive SCSI-Diagnose</h3>'
+    if scsi.get("state") not in ("baseline","observed"):
+        return extra+'<p class="muted">Kernel-Zähler nicht verfügbar oder veraltet.</p>'
+    extra += kv("Messzeit",timestamp(scsi.get("sample_at")))
+    extra += kv("Bezugszeit",timestamp(scsi.get("baseline_at")))
+    if scsi.get("state")=="observed":
+        for key,label in (("requests","SCSI-Anforderungen"),("completed","Abgeschlossen"),("errors","Fehler")):
+            extra += kv(label,scsi.get(key))
+        events=scsi.get("events",[])
+        if events:
+            last=events[-1]
+            extra += kv("Letzte beobachtete Änderung (bis)",timestamp(last.get("to_at"),seconds=True))
+            extra += kv("Anforderungen / Abschlüsse / Fehler",f'{last["requests"]} / {last["completed"]} / {last["errors"]}')
+    return extra+'<p class="muted">Summenzähler, einschließlich NCC-Kommandos. Keine Aussage über Verursacher oder Spindel; nicht alle USB-Kommandos sind sichtbar. Zeitfenster und Befehlsverlauf stehen in der Diagnose-JSON.</p>'
+
+def command_details(role):
+    extra='<h3 style="margin-top:16px">Aktive Festplattenabfragen</h3>'
+    kind=role.get("next_ata_kind")
+    label={"regular":"Nächste geplante ATA-/SMART-Abfrage (frühestens)",
+           "possible_test":"Möglicher Standby-Test (frühestens)",
+           "post_test":"Erste ATA-Abfrage nach Ruhephase (frühestens)"}.get(kind,"Nächste ATA-Abfrage")
+    extra += kv(label,"Ausgesetzt" if kind=="blocked" else timestamp(role.get("next_ata_at"),seconds=True))
+    if role.get("next_capacity_at"):
+        extra += kv("Nächste Speicherplatzmessung (frühestens)",timestamp(role["next_capacity_at"],seconds=True))
+    history=role.get("command_history",[])
+    if history:
+        last=history[-1]
+        names={"full":"SMART + Energiezustand","power":"Energiezustand","timer":"Standby-Timer","standby_now":"Direkter Standby-Test"}
+        extra += kv("Letzter ATA-Befehl",names.get(last.get("operation"),"Unbekannt"))
+        extra += kv("Befehlsstart",timestamp(last.get("start_at"),seconds=True))
+        extra += kv("Befehlsende",timestamp(last.get("end_at"),seconds=True))
+    return extra
 
 def space_card(role: dict, admin: bool) -> str:
     state = role["state"]
@@ -157,8 +194,12 @@ def space_card(role: dict, admin: bool) -> str:
         if role["standby_observation"]=="active_after_target":
             extra += '<p class="muted">Timerwirkung unbestätigt; Abfrage oder USB-Bridge können den Zustand beeinflussen.</p>' 
     if admin:
+        if "next_ata_kind" in role or role.get("next_capacity_at"):
+            extra += command_details(role)
         if "block_io" in role:
             extra += block_io_details(role["block_io"])
+        if "scsi_io" in role:
+            extra += scsi_details(role["scsi_io"])
         if role.get("role")=="backup" and "standby_test" in role:
             extra += standby_test_details(role["standby_test"])
         if role.get("smart_attempt_at"):
@@ -212,7 +253,10 @@ def render(state: dict, admin: bool) -> bytes:
             reason_html += kv("Mount-Prüfzeit", timestamp(state.get("mount_checked_at")))
             reason_html += kv("Kapazitätsintervall", str(state.get("capacity_interval_hours",24))+" Stunden")
             reason_html += kv("SMART-Intervall",str(state.get("smart_interval_hours",24))+" Stunden")
-            reason_html += kv("Energiezustandsintervall",str(state.get("power_interval_minutes",120))+" Minuten")
+            reason_html += kv("Energiezustandsintervall Produktiv-HDD",str(state.get("source_power_interval_minutes",1440))+" Minuten")
+            reason_html += kv("Energiezustandsintervall Backup-HDD",str(state.get("backup_power_interval_minutes",1440))+" Minuten")
+            reason_html += kv("Passives I/O-Intervall",str(state.get("passive_io_interval_minutes",5))+" Minuten")
+            reason_html += kv("Backup-Standby-Test: Ruhephase",str(state.get("backup_standby_hold_hours",12))+" Stunden")
             reason_html += kv("Standby-Ziel",str(state.get("standby_minutes",30))+" Minuten" if state.get("standby_timer_enabled") else "Nicht durch NCC gesetzt")
             sd=state.get("smart_diagnostics",{})
             smart_label={"starting":"Startet","monitoring":"Aktiv","disabled":"Deaktiviert","error":"Fehler","stopped":"Beendet"}.get(state.get("smart_state"),"Nicht bestätigt")

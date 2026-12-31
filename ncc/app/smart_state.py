@@ -22,7 +22,7 @@ def checked_smart(record,config,matches,mount_status,now,*,admin=False):
     state=record.get("state","unknown")
     if state in ("starting","error","stopped","disabled"):
         return state,{}
-    if state!="monitoring" or not fresh(record.get("heartbeat_mono"),now,min(config.scan_interval_minutes,config.power_interval_minutes,30)*60+180):
+    if state!="monitoring" or not fresh(record.get("heartbeat_mono"),now,config.passive_io_interval_minutes*60+180):
         return "unknown",{}
     roles=record.get("roles")
     if not isinstance(roles,dict):
@@ -37,7 +37,7 @@ def checked_smart(record,config,matches,mount_status,now,*,admin=False):
         if not valid:
             return "unknown",{}
         power=row.get("power","unknown")
-        if not row.get("blocked") and not fresh(row.get("power_mono"),now,config.power_interval_minutes*60+180):
+        if not row.get("blocked") and not fresh(row.get("power_mono"),now,config.power_interval(role)*60+180):
             power="unknown"
         level=row.get("level","unknown")
         # A known failure stays a warning even if the historical measurement grows old.
@@ -61,10 +61,19 @@ def checked_smart(record,config,matches,mount_status,now,*,admin=False):
         if admin:
             io=row.get("block_io")
             if (not isinstance(io,dict) or not fresh(io.get("sample_mono"),now,
-                    min(config.scan_interval_minutes,config.power_interval_minutes,30)*60+180)):
+                    config.passive_io_interval_minutes*60+180)):
                 io={"state":"unknown"}
             # Root-owned, already device-bound and freshness-checked; admin only.
             out[role]["block_io"]=io
+            scsi=row.get("scsi_io")
+            if (not isinstance(scsi,dict) or not fresh(scsi.get("sample_mono"),now,
+                    config.passive_io_interval_minutes*60+180)):
+                scsi={"state":"unknown"}
+            out[role]["scsi_io"]=scsi
+            history=row.get("command_history")
+            out[role]["command_history"]=history if isinstance(history,list) else []
+            out[role]["next_ata_at"]=row.get("next_ata_at")
+            out[role]["next_ata_kind"]=row.get("next_ata_kind")
             test=row.get("standby_test")
             if role=="backup" and isinstance(test,dict) and test.get("id")==config.backup_standby_test_id:
                 out[role]["standby_test"]=test

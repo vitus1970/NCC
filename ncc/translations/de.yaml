@@ -29,9 +29,18 @@ configuration:
   smart_interval_hours:
     name: SMART-Intervall (Stunden)
     description: Initial und danach bei aktiven HDDs; schlafende HDDs werden übersprungen.
-  power_interval_minutes:
-    name: Energiezustand prüfen (Minuten)
-    description: ATA-Power-Mode-Prüfung; manche USB-Bridges können dennoch aufwecken.
+  source_power_interval_minutes:
+    name: Energiezustand Produktiv-HDD (Minuten)
+    description: Standard 1440 = 24 Stunden; USB-Bridges können bei der ATA-Abfrage aufwecken.
+  backup_power_interval_minutes:
+    name: Energiezustand Backup-HDD (Minuten)
+    description: Standard 1440 = 24 Stunden; getrennt von Produktiv-HDD.
+  passive_io_interval_minutes:
+    name: Passive I/O- und SCSI-Diagnose (Minuten)
+    description: Nur Kernel-Zähler, kein Öffnen der HDD; Standard 5.
+  backup_standby_hold_hours:
+    name: Backup-Standby-Test – Ruhephase (Stunden)
+    description: 1–24 Stunden ohne NCC-ATA-/SMART-Abfrage nach Testbefehl; Standard 12. Nicht neu starten.
   standby_timer_enabled:
     name: Standby-Timer setzen
     description: Optionaler ATA-Firmwarebefehl bei aktiven HDDs; zuerst SMART prüfen.
@@ -40,6 +49,6 @@ configuration:
     description: 1–20 oder 30–330 in 30-Minuten-Schritten. Standard 30.
   backup_standby_test_id:
     name: "Backup-HDD: einmalige Standby-Testnummer"
-    description: "0 = aus; 1–9999 = einmaliger Test pro bisher unbenutzter Nummer. Nach 30 min ruhiger Block-I/O und gesundem SMART; danach mindestens 120 min ohne ATA-Abfrage."
+    description: "0 = aus; 1–9999 = einmaliger Test pro bisher unbenutzter Nummer. Nach 30 min ruhiger Block-I/O und gesundem SMART; danach konfigurierte Ruhephase ohne ATA-Abfrage."
 network:
   8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)
