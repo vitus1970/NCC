@@ -12,8 +12,9 @@ from safety import Drive, Gate, Observation, Space, Mode
 from mount_state import read_state, checked_capacity
 from smart_state import read_smart, checked_smart
 from smart import timer_code
+from standby_test import valid_id
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -42,6 +43,7 @@ class Config:
     power_interval_minutes: int = 120
     standby_timer_enabled: bool = False
     standby_minutes: int = 30
+    backup_standby_test_id: int = 0
 
     @classmethod
     def from_dict(cls, data: object) -> Config:
@@ -66,6 +68,9 @@ class Config:
         power_minutes = data.get("power_interval_minutes", 120)
         standby_enabled = data.get("standby_timer_enabled", False)
         standby_minutes = data.get("standby_minutes", 30)
+        test_id = data.get("backup_standby_test_id", 0)
+        if not valid_id(test_id):
+            return cls(error="Standby-Testnummer muss 0–9999 sein.")
         if (type(smart_enabled) is not bool or type(standby_enabled) is not bool
                 or type(smart_hours) is not int or not 1 <= smart_hours <= 168
                 or type(power_minutes) is not int or not 30 <= power_minutes <= 1440):
@@ -76,7 +81,7 @@ class Config:
             return cls(error=str(err))
         return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
                    source_device.strip(), backup_device.strip(), capacity_hours,
-                   smart_enabled, smart_hours, power_minutes, standby_enabled, standby_minutes)
+                   smart_enabled, smart_hours, power_minutes, standby_enabled, standby_minutes, test_id)
 
 
 @dataclass(frozen=True)
@@ -159,7 +164,7 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.3.2, even when both private mounts are confirmed.
+        # No client file services in 0.3.3, even when both private mounts are confirmed.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
@@ -312,6 +317,11 @@ def demo_view(scenario: str, admin: bool = False) -> dict:
                             "interval_activity":False,"reads":0,"read_bytes":0,"writes":0,"written_bytes":0,
                             "flushes":0,"discards":0,"in_flight":0}} if admin else {}),
                         message="Nur-Lese-Mount bestätigt (simuliert)")
+            if admin and role["role"]=="backup":
+                role["standby_test"]={"id":1,"state":"accepted","command_at":"2026-12-29T08:30:00+00:00","hold_minutes":120}
+                role["power"]="Unbekannt"
+                role["power_at"]=None
+                role["standby_observation"]="unknown"
     if admin:
         data.update({"sysfs_ok": True, "udev_ok": True, "warnings": [], "expected": {
             "source_uuid": a_uuid, "backup_uuid": b_uuid}, "inventory": [],

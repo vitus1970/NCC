@@ -38,5 +38,8 @@ configuration:
   standby_minutes:
     name: Standby nach Inaktivität (Minuten)
     description: 1–20 oder 30–330 in 30-Minuten-Schritten. Standard 30.
+  backup_standby_test_id:
+    name: "Backup-HDD: einmalige Standby-Testnummer"
+    description: "0 = aus; 1–9999 = einmaliger Test pro bisher unbenutzter Nummer. Nach 30 min ruhiger Block-I/O und gesundem SMART; danach mindestens 120 min ohne ATA-Abfrage."
 network:
   8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)

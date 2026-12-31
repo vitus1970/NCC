@@ -38,5 +38,8 @@ configuration:
   standby_minutes:
     name: Standby inactivity (minutes)
     description: 1–20 or 30–330 in steps of 30 minutes. Default 30.
+  backup_standby_test_id:
+    name: "Backup HDD: one-shot standby test ID"
+    description: "0 = off; 1–9999 = one attempt per unused ID. Requires 30 min quiet block I/O and healthy SMART, followed by at least 120 min without ATA queries."
 network:
   8098/tcp: Optional local user status page

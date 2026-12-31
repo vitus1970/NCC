@@ -69,6 +69,41 @@ def block_io_details(io):
     return extra
 
 
+STANDBY_TEST_LABELS={
+    "disabled":"Deaktiviert",
+    "waiting_health":"Wartet auf aktuelles, unauffälliges SMART",
+    "waiting_power":"Wartet auf bestätigten aktiven Zustand",
+    "waiting_io":"Wartet auf 30 min ohne beobachtete Block-I/O",
+    "blocked":"ATA-Abfragen ausgesetzt; kein Test",
+    "claim_error":"Testnummer nicht sicher speicherbar; kein Befehl",
+    "consumed":"Testnummer bereits verbraucht; keine Wiederholung",
+    "aborted_activity":"Abgebrochen: I/O oder Messung geändert",
+    "attempting":"Einmaliger Befehl wird ausgeführt",
+    "accepted":"Standby-Befehl angenommen; Zustand noch nicht bestätigt",
+    "already_standby":"Standby bereits gemeldet; Befehl übersprungen",
+    "unconfirmed":"Befehl nicht bestätigt; keine Wiederholung",
+}
+
+
+def standby_test_details(test):
+    state=test.get("state","unknown")
+    extra='<h3 style="margin-top:16px">Einmaliger Backup-Standby-Test</h3>'
+    extra += kv("Testnummer",test.get("id",0))
+    extra += kv("Teststatus",STANDBY_TEST_LABELS.get(state,"Nicht bestätigt"))
+    if test.get("command_at"):
+        extra += kv("Testzeit",timestamp(test["command_at"]))
+    if state in ("accepted","already_standby") and not test.get("post_at"):
+        extra += kv("Beobachtungsfenster",f'Mindestens {test.get("hold_minutes",120)} min ohne ATA-Abfrage')
+        extra += '<p class="muted">Jetzt Laufwerk äußerlich prüfen. Nicht neu starten; ACK ist kein Nachweis der Spindeldrehzahl.</p>'
+    if test.get("post_at"):
+        labels={"standby":"Standby gemeldet","active_idle":"Aktiv / Idle","unknown":"Unbekannt","unsupported":"Nicht unterstützt"}
+        extra += kv("Erste Energieprüfung nach Test",labels.get(test.get("post_power"),"Unbekannt"))
+        extra += kv("Messzeit",timestamp(test["post_at"]))
+    if test.get("detail"):
+        extra += kv("Befehlsdiagnose",test["detail"])
+    return extra
+
+
 def space_card(role: dict, admin: bool) -> str:
     state = role["state"]
     css = "ok" if state == "detected" else "warn"
@@ -124,6 +159,8 @@ def space_card(role: dict, admin: bool) -> str:
     if admin:
         if "block_io" in role:
             extra += block_io_details(role["block_io"])
+        if role.get("role")=="backup" and "standby_test" in role:
+            extra += standby_test_details(role["standby_test"])
         if role.get("smart_attempt_at"):
             extra += kv("Letzter SMART-Versuch",timestamp(role["smart_attempt_at"]))
         if "mount_state" in role:

@@ -1,3 +1,14 @@
+# 0.3.3 – 31.12.2026
+- Expliziter, einmaliger Standard-ATA-Standby-Test nur für die Backup-HDD.
+- Testnummer standardmäßig 0 (aus); dauerhafter Einmal-Marker vor Kommando.
+- Aktuelles unauffälliges SMART, bestätigte RO-Mounts, ruhiges Block-I/O-Fenster
+  von mindestens 30 min; erneuter passiver Vergleich vor Ausführung.
+- Mindestens 120 min ohne Backup-ATA-Abfrage; ACK und erste spätere Power-Messung
+  getrennt im Admin-Cache. Keine direkte Aktion für die fehlerhafte Produktiv-HDD.
+- Keine zusätzlichen Capabilities, keine Dateifreigaben; eng begrenzte AppArmor-
+  Dateiregel für private Marker. 218 automatisierte Tests lokal erfolgreich.
+- Direkter Standby und HAOS-/ARM64-Markerberechtigung noch im Hardwaretest.
+
 # 0.3.2 – 30.12.2026
 - Passive Block-I/O-Diagnose: Geräteidentität, Messbasis, Lese-/Schreibdaten,
   Flush/Discard, laufende I/O und konservative Inaktivitätsdauer.

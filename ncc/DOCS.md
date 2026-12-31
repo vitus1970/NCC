@@ -1,4 +1,4 @@
-# NCC 0.3.2 – Passive Standby-Diagnose
+# NCC 0.3.3 – Einmaliger Backup-Standby-Test
 
 **Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
@@ -48,13 +48,63 @@ erhalten; bei neuen Optionen überprüfen. Im Hardwaretest keine automatischen
 Updates aktivieren. Ein Wechsel zu einem anderen Repository bzw. einer anderen
 Branch-URL kann eine andere App-ID ergeben: nicht als In-Place-Update behandeln.
 
-## Manuelles Update von 0.3.1 (oder früher; nur als Rückfallweg)
+## Einmaliger Backup-Standby-Test (optional, 0.3.3)
+
+Dieser Hardwaretest soll klären, ob das USB-SATA-Gehäuse den direkten
+ATA-STANDBY-IMMEDIATE-Befehl unterstützt. Der zuvor gesetzte Firmware-Timer
+bleibt unverändert. Ein angenommener Befehl beweist noch keine ruhende Spindel.
+
+1. Über den Home-Assistant-Store auf 0.3.3 aktualisieren. Beide privaten
+   Nur-Lese-Mounts, richtige USB-Geräte und SMART überprüfen. Die bisherige
+   Standby-Timer-Konfiguration kann beibehalten werden.
+2. In der Add-on-Konfiguration `backup_standby_test_id` (Backup-HDD:
+   einmalige Standby-Testnummer) von 0 auf 1 setzen, speichern, NCC neu
+   starten. 0 bedeutet deaktiviert. Verwende nur eine bisher unbenutzte
+   Nummer (1–9999); eine verbrauchte Nummer wird nicht wiederholt.
+3. Die Backup-HDD muss beim letzten normalen Power-Test aktiv gemeldet
+   und mit unauffälligem SMART (Messung nicht älter als 2 h, Sektorzähler
+   explizit 0) bestätigt sein. Mindestens 30 Minuten ohne beobachtete
+   normale Block-I/O und ohne laufende Operation sind erforderlich.
+   Der passive Scan prüft alle maximal 30 Minuten; der tatsächliche
+   Ausführungszeitpunkt kann später liegen. Niemals beide HDDs parallel
+   von anderen Add-ons oder Hostprozessen verwenden.
+4. In der Administration unter Backup-HDD → Einmaliger Backup-Standby-Test
+   warten, bis der Befehl als angenommen bzw. bereits Standby gemeldet angezeigt
+   wird. Es ist möglich, dass der Test wegen unbekannter Messwerte, I/O oder
+   fehlerhafter Gesundheit nicht ausgeführt wird. Bei fehlgeschlagener oder
+   unsicherer Ausführung gibt es keine Wiederholung.
+5. Nach dem Befehl mindestens 120 Minuten keine ATA-/SMART-Abfrage durch NCC
+   an die Backup-HDD (und mindestens das normale Power-Intervall). Beobachte
+   die HDD möglichst direkt: Geräusch, Vibration oder Leistungsaufnahme,
+   nicht nur LED. Nicht neu starten oder andere Hardwarekommandos ausführen.
+   Die Produktiv-HDD wird weiterhin regulär überwacht und erhält niemals
+   den direkten Standby-Befehl.
+6. Erst nach diesem Fenster folgt eine reguläre, abgesicherte Energieabfrage
+   ohne vollständige SMART-Messung oder unmittelbares Setzen des Timers.
+   Das Ergebnis erscheint separat unter dem Test. Auch diese Abfrage kann
+   die HDD bei manchen USB-Bridges wecken. Protokoll und Diagnose-JSON
+   privat bereitstellen. Danach die Testnummer wieder auf 0 setzen und
+   Konfiguration speichern (erst nach Ende des Beobachtungsfensters).
+
+Die Einmaligkeit wird durch eine exklusiv angelegte, vor dem ATA-Befehl
+synchronisierte Markierungsdatei im privaten HA-Add-on-Datenverzeichnis
+sichergestellt. Bei Beschreibbarkeits-/Sicherheitsfehler oder I/O-Änderung
+wird kein Befehl ausgeführt; ein bereits beanspruchter ID darf nicht
+wiederverwendet werden. Auch nach Timeout, Abbruch oder Neustart wird der
+gleiche Test nicht erneut ausgeführt, solange die Add-on-Daten erhalten
+bleiben. Ein Restore eines älteren Backups oder eine Neuinstallation kann
+die Marker verlieren; Testnummer dann auf 0 stellen. Keine Marker oder
+Festplatteninhalte werden auf GitHub übertragen. Keine erweiterten
+Linux-Capabilities und keine Schreib-Mounts; AppArmor erlaubt nur die
+präzise benannten privaten Marker. Keine Testauslösung über HTTP.
+
+## Manuelles Update von 0.3.2 (oder früher; nur als Rückfallweg)
 
 1. NCC stoppen.
 2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
    `/addons/ncc/` kopieren. Vorhandene Dateien ersetzen. Ordner, Slug und Konfiguration
    bleiben gleich. Insbesondere config.yaml, Dockerfile, apparmor.txt und app/ aktualisieren.
-3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.2 aktualisieren.
+3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.3 aktualisieren.
    Der Image-Build installiert smartmontools. Falls das Update nicht angezeigt wird,
    App-Store neu laden und erneut suchen.
 4. **Schutzmodus eingeschaltet lassen.** UUIDs und Blockgeräte entsprechen der bisherigen
@@ -74,7 +124,7 @@ Branch-URL kann eine andere App-ID ergeben: nicht als In-Place-Update behandeln.
 7. HDDs nicht benutzen. Nach dem nächsten Power-Mode-Intervall (Standard 120 Minuten)
    erneut Status und Messzeiten kontrollieren. Die Anzeige selbst greift nicht auf
    HDD-Messwerte zu, sondern liest nur den Cache. Falls ein USB-Gehäuse trotz Abfrage
-   aufwacht, Beobachtung mitteilen; keine erzwungenen Standby-Befehle.
+   aufwacht, Beobachtung mitteilen; keinen ungeschützten Hardwarebefehl ausführen.
 8. Nach mindestens einem vollen Energiezustands-Intervall (am besten zwei, Standard
    2 bzw. 4 Stunden), beide I/O-Diagnoseabschnitte, Protokoll und Diagnose-JSON senden.
    Nicht neu starten oder zwischenzeitlich SATA-Kommandos ausführen. Die Messbasis
@@ -115,8 +165,8 @@ konfiguriertem Scanintervall entsprechend kürzer).
   Das ist ein Diagnosehinweis, kein Nachweis eines defekten Timers.
 - Die ausführlichen Zähler sind nur in der Administration und dem Admin-JSON
   sichtbar. Benutzerstatus zeigt nur die letzte Standby-Beobachtung.
-- Weiterhin keine erzwungenen Standby-Befehle. Bei kritischem SMART wird kein
-  Timer gesetzt; Lese- und Schreibfreigaben bleiben gesperrt.
+- Bei deaktiviertem Einmaltest keine direkten Standby-Befehle. Bei kritischem
+  SMART wird kein Timer gesetzt; Lese- und Schreibfreigaben bleiben gesperrt.
 
 ## Fehlerbehebung 0.3.1
 
@@ -143,6 +193,7 @@ keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
 | power_interval_minutes | minimale Zeit zwischen ATA-Power-Mode-Prüfungen | 120 min |
 | standby_timer_enabled | optionaler ATA-Firmwarebefehl zum Einstellen des Timers | false |
 | standby_minutes | Inaktivitätszeit des ATA-Timers | 30 min |
+| backup_standby_test_id | Einmaliger Backup-Standby-Test (0 = aus; 1–9999 = unbenutzte ID) | 0 |
 | public_status_enabled | optionaler Benutzerstatus im LAN | false |
 
 Zulässige Standby-Zeit: 1–20 Minuten oder 30–330 Minuten in 30-Minuten-Schritten.
@@ -159,9 +210,9 @@ Standby-Timer und SMART-Überwachung sind bewusst getrennte Entscheidungen. Der 
 ist eine **Firmware-Einstellung**, nicht ein Dateisystemschreibzugriff; sein ACK ist kein
 Rücklese-Nachweis. Auch das Ausschalten in NCC setzt einen früher gesetzten Timer nicht
 automatisch zurück. USB-SATA-Bridge oder Laufwerksfirmware können den Wert ignorieren,
-nach Neustart verlieren oder ihr eigenes Energiemanagement einsetzen. NCC erzwingt
-kein sofortiges Spindown und deaktiviert weder SMART noch aktiviert es Selbsttests.
-Nur das reguläre ATA-Idle-Timer-Kommando wird optional ausgeführt.
+nach Neustart verlieren oder ihr eigenes Energiemanagement einsetzen. NCC erzwingt standardmäßig kein sofortiges Spindown und deaktiviert weder
+SMART noch aktiviert es Selbsttests. Der direkte Backup-Standby-Test ist
+ein separat opt-in und nur einmalig je unbenutzter Testnummer zulässig.
 
 ## Status und Messwerte
 
@@ -249,11 +300,14 @@ python3 -m unittest discover -s tests -v
 Administration http://127.0.0.1:8099/; Benutzer http://127.0.0.1:8098/.
 Simulation bindet nur localhost und greift nicht auf Festplatten zu.
 
-194 automatisierte Tests unter Python 3.12 prüfen zusätzlich die passive
+218 automatisierte Tests unter Python 3.12 prüfen zusätzlich den Einmaltest,
+seine dauerhafte Beanspruchung, die I/O- und SMART-Schutzbedingungen,
+den ausbleibenden Wiederholungsversuch und das Beobachtungsfenster sowie die passive
 Kernelstatistik, Gerätegeneration, Messbasis, Zählerreset, fehlende Messungen,
 Flush/I/O-Aktivität, unveränderte ATA-Intervalle und Admin-Datenabgrenzung.
-Die SMART-Korrektur aus 0.3.1 wurde am Raspberry Pi bestätigt. Die neue
-passive Diagnostik ist noch nicht auf HAOS/ARM64 getestet. Der lokale Test
+Die SMART-Korrektur aus 0.3.1 wurde am Raspberry Pi bestätigt. Die passive Diagnose aus 0.3.2 wurde auf HAOS/ARM64 durch einen neunstündigen
+Test ohne beobachtete Block-I/O bestätigt. Der direkte Standby-Befehl und die
+Markerberechtigung sind auf echter Hardware noch nicht getestet. Der lokale Test
 verwendet simulierte Laufwerke, keinen realen smartctl-Aufruf und keine
 Container-Hardware. Keine externe Sicherheitsprüfung.
 

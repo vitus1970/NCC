@@ -65,4 +65,7 @@ def checked_smart(record,config,matches,mount_status,now,*,admin=False):
                 io={"state":"unknown"}
             # Root-owned, already device-bound and freshness-checked; admin only.
             out[role]["block_io"]=io
+            test=row.get("standby_test")
+            if role=="backup" and isinstance(test,dict) and test.get("id")==config.backup_standby_test_id:
+                out[role]["standby_test"]=test
     return state,out
