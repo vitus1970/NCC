@@ -1,3 +1,15 @@
+# 0.3.4 – 31.12.2026
+- Separate Power-Intervalle für Produktiv- und Backup-HDD: je 1440 min.
+- Passive Block-/SCSI-Diagnose alle 5 min; SCSI-Zähler optional, begrenzte Ereignishistorie.
+- Backup-Einmaltest mit konfigurierbarer ATA-/SMART-Sperre: 12 h (1–24 h).
+  Erste Power-Abfrage bei Ablauf unabhängig vom normalen Power-Intervall.
+- Admin: frühester nächster aktiver Zugriff, Befehlsverlauf mit Start/Ende und
+  SCSI-Differenz; Protokollierung von Mount und Speicherplatzmessung.
+- Warteanzeige des Standby-Tests direkt nach erfolgreicher SMART-Abfrage aktualisiert.
+- Keine zusätzlichen Capabilities, keine Dateifreigaben, keine produktiven
+  Schreibzugriffe; 235 lokale automatisierte Tests erfolgreich.
+- ARM64-/HAOS-Hardwaretest der SCSI-Zähler und der Standby-Ursache ausstehend.
+
 # 0.3.3 – 31.12.2026
 - Expliziter, einmaliger Standard-ATA-Standby-Test nur für die Backup-HDD.
 - Testnummer standardmäßig 0 (aus); dauerhafter Einmal-Marker vor Kommando.

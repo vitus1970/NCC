@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from threading import Lock, Event, Thread
 from time import monotonic
 from typing import Callable
@@ -14,7 +14,7 @@ from smart_state import read_smart, checked_smart
 from smart import timer_code
 from standby_test import valid_id
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -40,10 +40,16 @@ class Config:
     capacity_interval_hours: int = 24
     smart_enabled: bool = True
     smart_interval_hours: int = 24
-    power_interval_minutes: int = 120
+    source_power_interval_minutes: int = 1440
+    backup_power_interval_minutes: int = 1440
+    passive_io_interval_minutes: int = 5
+    backup_standby_hold_hours: int = 12
     standby_timer_enabled: bool = False
     standby_minutes: int = 30
     backup_standby_test_id: int = 0
+
+    def power_interval(self, role: str) -> int:
+        return self.source_power_interval_minutes if role == "source" else self.backup_power_interval_minutes
 
     @classmethod
     def from_dict(cls, data: object) -> Config:
@@ -65,7 +71,11 @@ class Config:
             return cls(error="Mount-Konfiguration ungültig.")
         smart_enabled = data.get("smart_enabled", True)
         smart_hours = data.get("smart_interval_hours", 24)
-        power_minutes = data.get("power_interval_minutes", 120)
+        # 0.3.3's shared interval is obsolete. Do not silently retain its 120-min default.
+        source_power = data.get("source_power_interval_minutes", 1440)
+        backup_power = data.get("backup_power_interval_minutes", 1440)
+        passive_minutes = data.get("passive_io_interval_minutes", 5)
+        hold_hours = data.get("backup_standby_hold_hours", 12)
         standby_enabled = data.get("standby_timer_enabled", False)
         standby_minutes = data.get("standby_minutes", 30)
         test_id = data.get("backup_standby_test_id", 0)
@@ -73,7 +83,9 @@ class Config:
             return cls(error="Standby-Testnummer muss 0–9999 sein.")
         if (type(smart_enabled) is not bool or type(standby_enabled) is not bool
                 or type(smart_hours) is not int or not 1 <= smart_hours <= 168
-                or type(power_minutes) is not int or not 30 <= power_minutes <= 1440):
+                or any(type(p) is not int or not 30 <= p <= 1440 for p in (source_power, backup_power))
+                or type(passive_minutes) is not int or not 5 <= passive_minutes <= 30
+                or type(hold_hours) is not int or not 1 <= hold_hours <= 24):
             return cls(error="SMART-/Energie-Konfiguration ungültig.")
         try:
             timer_code(standby_minutes)
@@ -81,7 +93,8 @@ class Config:
             return cls(error=str(err))
         return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
                    source_device.strip(), backup_device.strip(), capacity_hours,
-                   smart_enabled, smart_hours, power_minutes, standby_enabled, standby_minutes, test_id)
+                   smart_enabled, smart_hours, source_power, backup_power, passive_minutes, hold_hours,
+                   standby_enabled, standby_minutes, test_id)
 
 
 @dataclass(frozen=True)
@@ -164,7 +177,7 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.3.3, even when both private mounts are confirmed.
+        # No client file services in 0.3.4, even when both private mounts are confirmed.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
@@ -197,7 +210,10 @@ class Monitor:
             "message": public_mount_text,
             "mount_state": mount_status, "capacity_interval_hours": self.config.capacity_interval_hours,
             "smart_state": smart_state, "smart_interval_hours": self.config.smart_interval_hours,
-            "power_interval_minutes": self.config.power_interval_minutes,
+            "source_power_interval_minutes": self.config.source_power_interval_minutes,
+            "backup_power_interval_minutes": self.config.backup_power_interval_minutes,
+            "passive_io_interval_minutes": self.config.passive_io_interval_minutes,
+            "backup_standby_hold_hours": self.config.backup_standby_hold_hours,
             "standby_minutes": self.config.standby_minutes, "standby_timer_enabled": self.config.standby_timer_enabled,
             "reads": False, "writes": False,
             "backup_status": "Noch nicht implementiert", "last_backup": None,
@@ -205,6 +221,13 @@ class Monitor:
             "scan_interval_minutes": self.config.scan_interval_minutes,
         }
         if admin:
+            for row in roles:
+                if row.get("measured_at"):
+                    try:
+                        measured=datetime.fromisoformat(row["measured_at"])
+                        row["next_capacity_at"]=(measured+timedelta(hours=self.config.capacity_interval_hours)).isoformat(timespec="seconds")
+                    except (ValueError,TypeError):
+                        row["next_capacity_at"]=None
             result_dict.update({
                 "sysfs_ok": inv.sysfs_ok, "udev_ok": inv.udev_ok,
                 "warnings": list(inv.warnings) + ([self.config.error] if self.config.error else []),
@@ -317,8 +340,21 @@ def demo_view(scenario: str, admin: bool = False) -> dict:
                             "interval_activity":False,"reads":0,"read_bytes":0,"writes":0,"written_bytes":0,
                             "flushes":0,"discards":0,"in_flight":0}} if admin else {}),
                         message="Nur-Lese-Mount bestätigt (simuliert)")
+            if admin:
+                role.update(scsi_io={"state":"observed","sample_at":"2026-12-29T08:30:00+00:00",
+                                     "baseline_at":"2026-12-29T02:05:00+00:00",
+                                     "requests":3,"completed":3,"errors":0,
+                                     "events":[{"from_at":"2026-12-29T02:05:00+00:00",
+                                                "to_at":"2026-12-29T02:10:00+00:00","requests":3,"completed":3,"errors":0}]},
+                            next_capacity_at="2026-12-30T02:05:00+00:00",
+                            next_ata_at="2026-12-30T08:30:00+00:00",next_ata_kind="regular",
+                            command_history=[{"operation":"power","start_at":"2026-12-29T08:30:00+00:00","end_at":"2026-12-29T08:30:01+00:00"}])
             if admin and role["role"]=="backup":
-                role["standby_test"]={"id":1,"state":"accepted","command_at":"2026-12-29T08:30:00+00:00","hold_minutes":120}
+                role["standby_test"]={"id":1,"state":"accepted","command_at":"2026-12-29T08:30:00+00:00","hold_minutes":720,
+                                      "hold_until":"2026-12-29T20:30:00+00:00"}
+                role.update(next_ata_at=role["standby_test"]["hold_until"],next_ata_kind="post_test",
+                            command_history=[{"operation":"standby_now","start_at":"2026-12-29T08:30:00+00:00",
+                                              "end_at":"2026-12-29T08:30:00+00:00"}])
                 role["power"]="Unbekannt"
                 role["power_at"]=None
                 role["standby_observation"]="unknown"

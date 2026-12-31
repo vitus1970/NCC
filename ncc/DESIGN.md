@@ -122,3 +122,21 @@ Abbruch oder bereits beanspruchte ID lösen niemals eine Wiederholung aus.
 Ein angenommener Befehl ist kein Standby-Nachweis. Mindestens zwei Stunden
 keine Backup-ATA-Abfrage; danach zuerst Power-Mode ohne weitere ATA-Aktion.
 Der Test bleibt standardmäßig deaktiviert; keine Auswirkung auf Schreibfreigaben.
+
+## 0.3.4 – Langes Beobachtungsfenster und SCSI-Korrelation
+
+Je Rolle normaler Power-Zeitplan (24 h), gemeinsames SMART-Intervall (24 h)
+und unabhängiger passiver Takt (5 min). Fällige vollständige Abfrage umfasst
+die Energiezustandsprüfung; schlafende HDDs werden weiterhin übersprungen.
+Die Backup-Abfragesperre (12 h, 1–24 h) übersteuert beide aktiven Zeitpläne;
+unmittelbar nach ihrem Ablauf ist nur eine Power-Abfrage vorgesehen.
+Eindeutiger Marker, strenge SMART-Aktualität und Block-I/O-Voraussetzungen
+bleiben unverändert. Neustart beendet das Beobachtungsfenster, ohne die ID
+erneut zu aktivieren. Mount- und Kapazitätslogik bleibt getrennt.
+
+SCSI-Statistik liest dieselbe bestätigte Kernel-Gerätegeneration vor und nach
+der Stichprobe. Kein neuer Geräte-Befehl, keine erweiterten Rechte. Die
+begrenzte Änderungshistorie und die smartctl-Befehlsfenster erlauben zeitliche
+Korrelation, keine sichere Attribution oder Spindelmessung. Diagnostik und
+Befehlsdetails sind ausschließlich im Admin-Cache. Die Nutzeransicht behält
+historische SMART-/Power-Werte mit Messzeit; weiterhin keine Dateidienste.

@@ -19,6 +19,8 @@ from time import monotonic
 from tempfile import TemporaryDirectory
 from standby_test import Claims
 
+CFG=replace(CFG,source_power_interval_minutes=120,backup_power_interval_minutes=120,backup_standby_hold_hours=2)
+
 VALUES={"temperature_c":29,"power_on_hours":12345,"reallocated":0,"pending":0,"uncorrectable":0}
 
 def reply(rc=0,lines=None,**data):
@@ -125,10 +127,10 @@ class CommandTests(unittest.TestCase):
         c=Config.from_dict({})
         self.assertTrue(c.smart_enabled)
         self.assertFalse(c.standby_timer_enabled)
-        self.assertEqual((c.smart_interval_hours,c.power_interval_minutes,c.standby_minutes),(24,120,30))
+        self.assertEqual((c.smart_interval_hours,c.source_power_interval_minutes,c.backup_power_interval_minutes,c.standby_minutes,c.passive_io_interval_minutes,c.backup_standby_hold_hours),(24,1440,1440,30,5,12))
     def test_bad_options(self):
         for d in ({"smart_enabled":"true"},{"smart_interval_hours":0},
-                  {"power_interval_minutes":5},{"standby_minutes":31},{"standby_timer_enabled":1}):
+                  {"source_power_interval_minutes":5},{"backup_power_interval_minutes":1441},{"passive_io_interval_minutes":4},{"backup_standby_hold_hours":25},{"standby_minutes":31},{"standby_timer_enabled":1}):
             self.assertTrue(Config.from_dict(d).error)
     def test_version_gate(self):
         with patch("smart.subprocess.run",return_value=Mock(stdout=b"smartctl 7.2 old")):
@@ -168,6 +170,7 @@ class SchedulerTests(unittest.TestCase):
         assert self.mount.start()
         self.runner=Mock()
         self.io_reader=Mock(return_value=(0,)*17)
+        self.scsi_reader=Mock(return_value=(0,)*3)
         self.temp=TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.claims=Claims(Path(self.temp.name))
@@ -177,12 +180,111 @@ class SchedulerTests(unittest.TestCase):
         self.addCleanup(self.patch.stop)
     def make(self,cfg=None):
         w=Worker(cfg or self.cfg,self.runner,lambda:self.inventory,lambda:self.mount_records[-1],
-                 lambda d:self.records.append(json.loads(json.dumps(d))),lambda:self.now,io_reader=self.io_reader,claims=self.claims)
+                 lambda d:self.records.append(json.loads(json.dumps(d))),lambda:self.now,io_reader=self.io_reader,claims=self.claims,scsi_reader=self.scsi_reader)
         w.start()
         return w
     def advance(self,seconds):
         self.now+=seconds
         assert self.mount.tick()
+    def test_new_defaults_ignore_obsolete_shared_interval(self):
+        cfg=Config.from_dict({"power_interval_minutes":120})
+        self.assertFalse(cfg.error)
+        self.assertEqual((cfg.source_power_interval_minutes,cfg.backup_power_interval_minutes,
+                          cfg.passive_io_interval_minutes,cfg.backup_standby_hold_hours),(1440,1440,5,12))
+
+    def test_independent_power_and_smart_intervals(self):
+        cfg=replace(CFG,source_power_interval_minutes=60,backup_power_interval_minutes=1440,
+                    smart_interval_hours=2)
+        w=self.make(cfg);w.tick()
+        self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+        self.advance(3300);w.tick()
+        self.assertEqual([(c.args[0],c.args[1].uuid) for c in self.runner.run.call_args_list[2:]],
+                         [("power",P.uuid)])
+        self.advance(3600);w.tick()
+        self.assertEqual([(c.args[0],c.args[1].uuid) for c in self.runner.run.call_args_list[-2:]],
+                         [("full",P.uuid),("full",Q.uuid)])
+
+    def test_24h_defaults_no_ata_during_passive_measurements(self):
+        cfg=replace(CFG,source_power_interval_minutes=1440,backup_power_interval_minutes=1440)
+        w=self.make(cfg);w.tick()
+        for _ in range(287):
+            self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+        self.assertEqual(w.roles["backup"]["block_io"]["quiet_seconds"],86100)
+        self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,4)
+
+    def test_12h_hold_and_post_test_before_24h_regular_slot(self):
+        cfg=replace(CFG,backup_standby_test_id=2,source_power_interval_minutes=1440,
+                    backup_power_interval_minutes=1440,backup_standby_hold_hours=12)
+        w=self._test_worker(cfg=cfg)
+        self.assertEqual(w.roles["backup"]["standby_test"]["state"],"waiting_io")
+        self.advance(1800);w.tick()
+        self.assertEqual(w.roles["backup"]["standby_test"]["hold_minutes"],720)
+        self.assertEqual(w.roles["backup"]["next_ata_kind"],"post_test")
+        self.assertEqual(w.roles["backup"]["next_ata_at"],w.roles["backup"]["standby_test"]["hold_until"])
+        for _ in range(143):
+            self.advance(300);w.tick()
+        self.assertEqual(len(self.runner.run.call_args_list),3)
+        self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_args_list[-1].args[0],"power")
+        self.assertEqual(self.runner.run.call_args_list[-1].args[1].uuid,Q.uuid)
+        self.assertEqual(w.roles["backup"]["standby_test"]["post_power"],"active_idle")
+        self.assertEqual(w.roles["backup"]["next_ata_kind"],"regular")
+        self.advance(300);w.tick()
+        self.assertEqual(len(self.runner.run.call_args_list),4)
+
+    def test_hold_overrides_due_full_smart(self):
+        cfg=replace(CFG,backup_standby_test_id=2,backup_standby_hold_hours=12,
+                    backup_power_interval_minutes=30,smart_interval_hours=1)
+        w=self._test_worker(cfg=cfg)
+        self.advance(1800);w.tick()
+        for _ in range(143):
+            self.advance(300);w.tick()
+        ops=[c.args[0] for c in self.runner.run.call_args_list if c.args[1].uuid==Q.uuid]
+        self.assertEqual(ops,["full","standby_now"])
+        self.advance(300);w.tick()
+        self.advance(300);w.tick()
+        ops=[c.args[0] for c in self.runner.run.call_args_list if c.args[1].uuid==Q.uuid]
+        self.assertEqual(ops,["full","standby_now","power"])
+
+    def test_scsi_history_is_passive_and_admin_only(self):
+        w=self.make();w.tick()
+        self.scsi_reader.return_value=(4,4,0)
+        self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+        row=w.roles["backup"]
+        self.assertEqual(row["scsi_io"]["requests"],4)
+        self.assertEqual(len(row["command_history"]),1)
+        self.assertEqual(row["command_history"][0]["scsi_delta"],{"requests":0,"completed":0,"errors":0})
+        m=Monitor(self.cfg,lambda:self.inventory,lambda:self.mount_records[-1],lambda:self.records[-1])
+        with patch("status.monotonic",return_value=self.now):
+            m.refresh(force=True)
+            admin=m.view(True)
+            public=m.view()
+        for key in ("scsi_io","command_history","next_ata_at","next_capacity_at"):
+            self.assertIn(key,admin["roles"][1])
+            self.assertNotIn(key,public["roles"][1])
+        html=render(admin,True).decode()
+        self.assertIn("Passive SCSI-Diagnose",html)
+        self.assertIn("Nächste geplante ATA-/SMART-Abfrage",html)
+        self.assertNotIn("Passive SCSI-Diagnose",render(public,False).decode())
+
+    def test_scsi_unavailable_does_not_trigger_command(self):
+        self.scsi_reader.side_effect=OSError("unsupported")
+        w=self.make();w.tick()
+        self.advance(300);w.tick()
+        self.assertEqual(w.roles["backup"]["scsi_io"]["state"],"unknown")
+        self.assertIsNone(w.roles["backup"]["command_history"][0]["scsi_delta"])
+        self.assertEqual(self.runner.run.call_count,2)
+
+    def test_freshness_uses_passive_interval(self):
+        w=self.make();w.tick()
+        state,roles=checked_smart(self.records[-1],CFG,match_pair(P.uuid,Q.uuid,self.inventory),
+                                 "mounted",self.now+481,admin=True)
+        self.assertEqual((state,roles),("unknown",{}))
+
     def test_interval(self):
         w=self.make()
         w.tick()
@@ -322,7 +424,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(len(self._test_calls()),1)
 
     def test_hold_even_with_short_power_interval(self):
-        cfg=replace(CFG,backup_standby_test_id=1,power_interval_minutes=30)
+        cfg=replace(CFG,backup_standby_test_id=1,backup_power_interval_minutes=30)
         w=self._test_worker(cfg=cfg)
         self.advance(1800);w.tick()
         self.assertEqual(len(self._test_calls()),1)

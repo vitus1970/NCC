@@ -29,9 +29,18 @@ configuration:
   smart_interval_hours:
     name: SMART interval (hours)
     description: Initially and subsequently when disks are awake.
-  power_interval_minutes:
-    name: Power state check (minutes)
-    description: ATA power check; some USB bridges may wake disks.
+  source_power_interval_minutes:
+    name: Source power-mode interval (minutes)
+    description: Default 1440 = 24 hours; USB bridges may wake on ATA queries.
+  backup_power_interval_minutes:
+    name: Backup power-mode interval (minutes)
+    description: Default 1440 = 24 hours, independent of source.
+  passive_io_interval_minutes:
+    name: Passive I/O and SCSI diagnostics (minutes)
+    description: Kernel counters only; no disk open; default 5.
+  backup_standby_hold_hours:
+    name: Backup standby test quiet window (hours)
+    description: 1–24 hours without NCC ATA or SMART queries after the test; default 12. Do not restart.
   standby_timer_enabled:
     name: Set standby timer
     description: Optional ATA firmware setting while disk is awake; test SMART first.
@@ -40,6 +49,6 @@ configuration:
     description: 1–20 or 30–330 in steps of 30 minutes. Default 30.
   backup_standby_test_id:
     name: "Backup HDD: one-shot standby test ID"
-    description: "0 = off; 1–9999 = one attempt per unused ID. Requires 30 min quiet block I/O and healthy SMART, followed by at least 120 min without ATA queries."
+    description: "0 = off; 1–9999 = one attempt per unused ID. Requires 30 min quiet block I/O and healthy SMART, followed by the configured quiet window without ATA queries."
 network:
   8098/tcp: Optional local user status page
