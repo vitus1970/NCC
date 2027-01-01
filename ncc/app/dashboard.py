@@ -121,6 +121,22 @@ def scsi_details(scsi):
             last=events[-1]
             extra += kv("Letzte beobachtete Änderung (bis)",timestamp(last.get("to_at"),seconds=True))
             extra += kv("Anforderungen / Abschlüsse / Fehler",f'{last["requests"]} / {last["completed"]} / {last["errors"]}')
+            extra += kv("Zeitfenster",{"outside_ata":"Außerhalb eigener ATA-Befehle",
+                                      "ata_window":"ATA-Befehlsfenster (inkl. paralleler Zugriffe)"}.get(last.get("scope"),"Nicht zugeordnet"))
+    outside=scsi.get("outside_ata",{})
+    state=outside.get("state")
+    if state=="repeated":
+        extra += '<p class="warn">Wiederholte SCSI-Anforderungen außerhalb eigener ATA-Befehle: mögliche Fremdzugriffe.</p>'
+    elif state=="observed":
+        extra += '<p class="warn">SCSI-Anforderungen außerhalb eigener ATA-Befehle beobachtet.</p>'
+    elif state=="quiet":
+        extra += kv("Außerhalb eigener ATA-Befehle","Keine Anforderungen in erfassten Vergleichsfenstern")
+    else:
+        extra += kv("Außerhalb eigener ATA-Befehle","Noch kein bestätigtes Vergleichsfenster")
+    if state in ("repeated","observed"):
+        extra += kv("Beobachtungsfenster (letzte 2 h)",outside.get("windows"))
+        extra += kv("Letzte Beobachtung (bis)",timestamp(outside.get("last_at"),seconds=True))
+        extra += '<p class="muted">Auch Dateisystem- oder Mount-/Kapazitätszugriffe sind möglich; kein Prozessnachweis.</p>'
     return extra+'<p class="muted">Summenzähler, einschließlich NCC-Kommandos. Keine Aussage über Verursacher oder Spindel; nicht alle USB-Kommandos sind sichtbar. Zeitfenster und Befehlsverlauf stehen in der Diagnose-JSON.</p>'
 
 def command_details(role):
@@ -212,6 +228,12 @@ def space_card(role: dict, admin: bool) -> str:
             extra += kv("Typ", "Direktes Dateisystem" if partition.get("device_type") == "disk" else "Partition")
             extra += kv("Bezeichnung", partition.get("label") or "—")
             extra += kv("Gerätegröße (roh)", capacity(partition["size_bytes"]))
+            extra += kv("udev ID_ATA",{"disabled":"0 – ATA-Merkmal ausgeblendet",
+                                      "enabled":"1 – ATA-Merkmal sichtbar"}.get(partition.get("udev_ata"),"Nicht bestätigt"))
+            extra += kv("udev ID_ATA_SMART_ACCESS",{"none":"none – Zugriffshinweis",
+                        "other":"Andere Vorgabe"}.get(partition.get("udev_smart_access"),"Nicht gesetzt / unbekannt"))
+            if partition.get("udev_ata")=="disabled":
+                extra += '<p class="muted">Nur Host-Metadaten; kein Nachweis für deaktiviertes Firmware-SMART oder unterbundene Hostzugriffe.</p>'
     return (f'<section class="card"><div class="between"><h3>{e(title)}</h3>'
             f'<span class="badge {css}">{e("Erkannt" if state=="detected" else "Nicht bestätigt")}</span></div>'
             f'<p class="muted">{e(role["message"])}</p>{space}<div class="detail">{extra}</div></section>')

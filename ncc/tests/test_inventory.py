@@ -75,6 +75,19 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(b.partition.size_bytes, 3907029168 * 512)
         self.assertNotEqual(a.partition.physical_key, b.partition.physical_key)
 
+    def test_host_ata_metadata_is_diagnostic_not_identity(self):
+        self.whole_disk("sda",0,A)
+        self.whole_disk("sdb",16,B)
+        for number,extra in ((0,"E:ID_ATA=1\n"),(16,"E:ID_ATA=0\nE:ID_ATA_SMART_ACCESS=none\n")):
+            path=self.db/f"b8:{number}"
+            path.write_text(path.read_text()+extra)
+        a,b=match_pair(A,B,self.inventory())
+        self.assertEqual((a.state,b.state),("detected","detected"))
+        self.assertEqual(a.partition.udev_ata,"enabled")
+        self.assertEqual(b.partition.udev_ata,"disabled")
+        self.assertEqual(b.partition.udev_smart_access,"none")
+        self.assertEqual(a.partition.udev_smart_access,"unknown")
+
     def test_whole_disk_with_partitioned_backup(self):
         self.whole_disk("sda", 0, A)
         b_disk = self.whole_disk("sdb", 16, fs="", partition_table="gpt")

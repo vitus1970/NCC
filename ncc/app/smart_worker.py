@@ -17,6 +17,7 @@ from standby_test import Claims, QUIET_SECONDS, SMART_MAX_AGE
 from scsi_io import Tracker as ScsiTracker, read_counters as read_scsi, delta as scsi_delta
 
 CAP_SYS_RAWIO=17
+_UNSAMPLED=object()
 
 class Worker:
     def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters,claims=None,scsi_reader=read_scsi):
@@ -44,14 +45,18 @@ class Worker:
         self.last_full_attempt={}
         self.failed=False
 
-    def regular_deadline(self,role):
-        now=self.clock()
-        power=self.last_query.get(role,now-self.cfg.power_interval(role)*60)+self.cfg.power_interval(role)*60
+    def regular_deadline(self,role,now=None):
+        # Use the caller's single monotonic snapshot for the due comparison.
+        # An absent timestamp is immediately due, not a moving future deadline.
+        if now is None:
+            now=self.clock()
+        power=(self.last_query[role]+self.cfg.power_interval(role)*60
+               if role in self.last_query else now)
         interval=self.cfg.smart_interval_hours*3600
         if role not in self.last_full or now-self.last_full[role]>=interval:
-            # A skipped full read is retried at a normal power slot or at the next
-            # SMART interval, never by polling rapidly while the disk sleeps.
-            smart=self.last_full_attempt.get(role,now-interval)+interval
+            # Retry a skipped full read at a normal power slot or SMART interval.
+            smart=(self.last_full_attempt[role]+interval
+                   if role in self.last_full_attempt else now)
         else:
             smart=self.last_full[role]+interval
         return min(power,smart)
@@ -132,6 +137,7 @@ class Worker:
         self.verify()
         row=self.roles[role]
         before=self.scsi_values(role)
+        self.sample_scsi(role,values=before)
         event={"operation":operation,"start_at":iso_now()}
         if minutes is not None:
             event["minutes"]=minutes
@@ -149,7 +155,11 @@ class Worker:
             raise
         finally:
             event["end_at"]=iso_now()
-            event["scsi_delta"]=scsi_delta(before,self.scsi_values(role))
+            after=self.scsi_values(role)
+            event["scsi_delta"]=scsi_delta(before,after)
+            # Close the command window even on failure. Never attribute its
+            # aggregate requests (which may include concurrent I/O) to outsiders.
+            self.sample_scsi(role,values=after,command_window=True)
             logging.info("%s: ATA ENDE %s UTC=%s Ergebnis=%s SCSI-Fenster=%s",
                          role,operation,event["end_at"],event.get("result","error"),event["scsi_delta"])
 
@@ -159,14 +169,22 @@ class Worker:
         except (OSError,ValueError):
             return None
 
-    def sample_scsi(self,role):
-        sample=self.scsi_trackers[role].sample(self.scsi_values(role),self.clock())
-        prior=self.roles[role].get("scsi_io",{}).get("state")
+    def sample_scsi(self,role,*,values=_UNSAMPLED,command_window=False):
+        if values is _UNSAMPLED:
+            values=self.scsi_values(role)
+        sample=self.scsi_trackers[role].sample(values,self.clock(),command_window=command_window)
+        previous=self.roles[role].get("scsi_io",{})
         self.roles[role]["scsi_io"]=sample
         if sample["state"]=="observed" and any(sample["interval"].values()):
-            logging.info("%s: passive SCSI-Zähler geändert: %s",role,sample["interval"])
-        elif prior!=sample["state"] and sample["state"]=="unknown":
+            logging.info("%s: SCSI-Zähler geändert (%s): %s",role,
+                         "ATA-Befehlsfenster" if command_window else "außerhalb eigener ATA-Befehle",
+                         sample["interval"])
+        elif previous.get("state")!=sample["state"] and sample["state"]=="unknown":
             logging.info("%s: passive SCSI-Zähler nicht verfügbar.",role)
+        if (sample["outside_ata"]["state"]=="repeated"
+                and previous.get("outside_ata",{}).get("state")!="repeated"):
+            logging.warning("%s: Wiederholte SCSI-Anforderungen außerhalb eigener ATA-Befehle; "
+                            "mögliche Fremdzugriffe, Verursacher nicht bestimmt.",role)
         return sample
 
     def sample_io(self,role,*,timer_baseline=False):
@@ -288,7 +306,7 @@ class Worker:
             post_test = role=="backup" and self.test_post_pending
             # An explicit post-test reading is due at the end of the hold,
             # even if the configured normal power interval is much longer.
-            if not post_test and now<self.regular_deadline(role):
+            if not post_test and now<self.regular_deadline(role,now):
                 continue
             full=role not in self.last_full or now-self.last_full[role]>=self.cfg.smart_interval_hours*3600
             # First reading after the quiet observation window is power-only.

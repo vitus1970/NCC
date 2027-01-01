@@ -14,7 +14,7 @@ from smart_state import read_smart, checked_smart
 from smart import timer_code
 from standby_test import valid_id
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -177,7 +177,7 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.3.4, even when both private mounts are confirmed.
+        # No client file services in 0.3.5, even when both private mounts are confirmed.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
@@ -341,11 +341,30 @@ def demo_view(scenario: str, admin: bool = False) -> dict:
                             "flushes":0,"discards":0,"in_flight":0}} if admin else {}),
                         message="Nur-Lese-Mount bestätigt (simuliert)")
             if admin:
+                is_source=role["role"]=="source"
+                # Demonstration values only, not copied from a real drive.
+                demo_events=([{"from_at":"2026-12-29T08:10:00+00:00",
+                               "to_at":"2026-12-29T08:15:00+00:00","scope":"outside_ata",
+                               "requests":5,"completed":5,"errors":0},
+                              {"from_at":"2026-12-29T08:20:00+00:00",
+                               "to_at":"2026-12-29T08:25:00+00:00","scope":"outside_ata",
+                               "requests":5,"completed":5,"errors":0}] if is_source else
+                             [{"from_at":"2026-12-29T02:05:00+00:00",
+                               "to_at":"2026-12-29T02:05:01+00:00","scope":"ata_window",
+                               "requests":3,"completed":3,"errors":0}])
                 role.update(scsi_io={"state":"observed","sample_at":"2026-12-29T08:30:00+00:00",
                                      "baseline_at":"2026-12-29T02:05:00+00:00",
-                                     "requests":3,"completed":3,"errors":0,
-                                     "events":[{"from_at":"2026-12-29T02:05:00+00:00",
-                                                "to_at":"2026-12-29T02:10:00+00:00","requests":3,"completed":3,"errors":0}]},
+                                     "requests":10 if is_source else 3,"completed":10 if is_source else 3,"errors":0,
+                                     "events":demo_events,
+                                     "outside_ata":{"state":"repeated" if is_source else "quiet",
+                                                    "windows":2 if is_source else 0,
+                                                    "lookback_seconds":7200,
+                                                    "last_at":"2026-12-29T08:25:00+00:00" if is_source else None}},
+                            partition={"name":"demo-source" if is_source else "demo-backup",
+                                       "uuid":a_uuid if is_source else b_uuid,
+                                       "device_type":"disk","label":"DEMO","size_bytes":total,
+                                       "udev_ata":"enabled" if is_source else "disabled",
+                                       "udev_smart_access":"unknown"},
                             next_capacity_at="2026-12-30T02:05:00+00:00",
                             next_ata_at="2026-12-30T08:30:00+00:00",next_ata_kind="regular",
                             command_history=[{"operation":"power","start_at":"2026-12-29T08:30:00+00:00","end_at":"2026-12-29T08:30:01+00:00"}])

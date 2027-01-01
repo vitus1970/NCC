@@ -57,6 +57,9 @@ class Partition:
     device_type: str = "partition"
     layout_conflict: bool = False
     diskseq: Optional[int] = None  # Linux attachment generation, kernel metadata
+    # Metadata only, never used for identity or permission decisions.
+    udev_ata: str = "unknown"
+    udev_smart_access: str = "unknown"
 
     def admin(self) -> dict:
         return asdict(self)
@@ -173,7 +176,10 @@ def scan(sys_block: Path = Path("/sys/class/block"),
             normalize_uuid(props.get("ID_FS_UUID")),
             props.get("ID_FS_TYPE", ""),
             usb_path, capacity, disk_props.get("ID_MODEL", props.get("ID_MODEL", "")),
-            props.get("ID_FS_LABEL", ""), bool(props), kind, conflict, diskseq))
+            props.get("ID_FS_LABEL", ""), bool(props), kind, conflict, diskseq,
+            {"0":"disabled","1":"enabled"}.get(disk_props.get("ID_ATA"),"unknown"),
+            "none" if disk_props.get("ID_ATA_SMART_ACCESS")=="none" else
+            "other" if disk_props.get("ID_ATA_SMART_ACCESS") else "unknown"))
     if not partitions:
         warnings.append("Keine Dateisystemgeräte in der sichtbaren Kernel-Laufwerksliste.")
     if partitions and any(not p.udev_available for p in partitions):
