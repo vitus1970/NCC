@@ -1,5 +1,5 @@
 name: "NCC – NAS Control Center"
-version: "0.3.4"
+version: "0.3.5"
 slug: "ncc"
 description: "Read-only USB drive mounting, SMART and standby diagnostics (no file sharing yet)"
 arch:

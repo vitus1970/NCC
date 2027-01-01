@@ -10,7 +10,7 @@ from smart import parse, argv, timer_code, Reading, Runner, CommandTimeout, fail
 from smart_worker import Worker
 from smart_state import checked_smart
 from inventory import match_pair
-from status import Config, Monitor
+from status import Config, Monitor, demo_view
 from mount_core import Binding, MountError
 from mount_worker import MountWorker
 from dashboard import render, status_text
@@ -186,6 +186,86 @@ class SchedulerTests(unittest.TestCase):
     def advance(self,seconds):
         self.now+=seconds
         assert self.mount.tick()
+    def advancing_clock(self):
+        # Unlike a fixed clock, every read is a slightly later timestamp.
+        # Regression: 0.3.4 postponed both initial reads indefinitely.
+        self.now+=0.0001
+        return self.now
+
+    def test_first_smart_due_with_advancing_monotonic_clock(self):
+        cfg=replace(CFG,standby_timer_enabled=True)
+        def command(op,*_):
+            if op=="timer":return Reading("active_idle",timer_ok=True)
+            return Reading("active_idle","ok",VALUES)
+        self.runner.run.side_effect=command
+        w=self.make(cfg)
+        w.clock=self.advancing_clock
+        w.tick()
+        self.assertEqual([x.args[0] for x in self.runner.run.call_args_list],
+                         ["full","timer","full","timer"])
+        self.assertEqual(w.roles["backup"]["timer_state"],"applied")
+        self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,4)
+
+    def test_initial_sleep_retry_only_at_regular_slot_advancing_clock(self):
+        cfg=replace(CFG,source_power_interval_minutes=1440,
+                    backup_power_interval_minutes=1440,standby_timer_enabled=True)
+        w=self.make(cfg)
+        self.runner.run.return_value=Reading("standby")
+        w.clock=self.advancing_clock
+        w.tick()
+        self.assertEqual([x.args[0] for x in self.runner.run.call_args_list],["full","full"])
+        self.assertEqual(w.roles["backup"]["timer_state"],"pending")
+        for _ in range(287):
+            self.advance(300);w.tick()
+        self.assertEqual(self.runner.run.call_count,2)
+        self.advance(301);w.tick()
+        self.assertEqual([x.args[0] for x in self.runner.run.call_args_list],["full"]*4)
+
+    def test_outside_requests_warning_excludes_own_commands(self):
+        counts={P.uuid:0,Q.uuid:0}
+        self.scsi_reader.side_effect=lambda b:(counts[b.uuid],counts[b.uuid],0)
+        def command(op,b,*_):
+            counts[b.uuid]+=5
+            return Reading("active_idle","ok",VALUES)
+        self.runner.run.side_effect=command
+        w=self.make();w.tick()
+        self.assertEqual(w.roles["source"]["scsi_io"]["outside_ata"]["state"],"baseline")
+        for _ in range(2):
+            counts[P.uuid]+=5
+            self.advance(600);w.tick()
+        self.assertEqual(w.roles["source"]["scsi_io"]["outside_ata"]["state"],"repeated")
+        self.assertEqual(w.roles["backup"]["scsi_io"]["outside_ata"]["state"],"quiet")
+        self.assertEqual(self.runner.run.call_count,2)
+        m=Monitor(self.cfg,lambda:self.inventory,lambda:self.mount_records[-1],lambda:self.records[-1])
+        with patch("status.monotonic",return_value=self.now):
+            m.refresh(force=True)
+            admin=m.view(True)
+            public=m.view()
+        self.assertIn("mögliche Fremdzugriffe",render(admin,True).decode())
+        self.assertNotIn("mögliche Fremdzugriffe",render(public,False).decode())
+        self.assertNotIn("outside_ata",json.dumps(public))
+
+    def test_udev_diagnosis_is_admin_only(self):
+        self.inventory=inv(replace(P,udev_ata="enabled"),replace(Q,udev_ata="disabled",udev_smart_access="none"))
+        m=Monitor(self.cfg,lambda:self.inventory,lambda:self.mount_records[-1])
+        m.refresh(force=True)
+        admin=m.view(True)
+        public=m.view()
+        self.assertEqual(admin["roles"][1]["partition"]["udev_ata"],"disabled")
+        self.assertIn("0 – ATA-Merkmal ausgeblendet",render(admin,True).decode())
+        self.assertNotIn("udev ID_ATA",render(public,False).decode())
+        self.assertNotIn("udev_ata",json.dumps(public))
+
+    def test_demo_new_diagnosis_is_fictitious_and_admin_only(self):
+        admin=demo_view("mount",True)
+        public=demo_view("mount",False)
+        self.assertTrue(admin["demo"])
+        self.assertIn("mögliche Fremdzugriffe",render(admin,True).decode())
+        self.assertIn("0 – ATA-Merkmal ausgeblendet",render(admin,True).decode())
+        self.assertNotIn("udev ID_ATA",render(public,False).decode())
+        self.assertNotIn("outside_ata",json.dumps(public))
+
     def test_new_defaults_ignore_obsolete_shared_interval(self):
         cfg=Config.from_dict({"power_interval_minutes":120})
         self.assertFalse(cfg.error)

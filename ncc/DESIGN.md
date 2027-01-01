@@ -140,3 +140,27 @@ begrenzte Änderungshistorie und die smartctl-Befehlsfenster erlauben zeitliche
 Korrelation, keine sichere Attribution oder Spindelmessung. Diagnostik und
 Befehlsdetails sind ausschließlich im Admin-Cache. Die Nutzeransicht behält
 historische SMART-/Power-Werte mit Messzeit; weiterhin keine Dateidienste.
+
+
+## 0.3.5 – Feste Startfälligkeit und getrennte SCSI-Fenster
+
+Der Scheduler übergibt denselben monotonen Zeitpunkt für Fälligkeit und
+Vergleich. Ohne vorherigen Versuch ist die erste Abfrage sofort fällig;
+spätere Fristen basieren auf dem tatsächlich beendeten Versuch. Das behebt
+den bei einer fortschreitenden Uhr perpetuell verschobenen Start in 0.3.4.
+Alle bisherigen Power-Guards, Intervalle und Einmaltestbedingungen bleiben
+unverändert.
+
+SCSI-Zähler werden zusätzlich unmittelbar vor und nach eigenen ATA-Befehlen
+gelesen. In deren Befehlsfenster kann auch parallele Aktivität enthalten sein;
+sie wird nicht als Fremdaktivität gezählt. Nur neue Anforderungen außerhalb
+dieser Fenster werden als Hinweis gewertet. Wiederholte Änderungen in getrennten
+Fenstern innerhalb von zwei Stunden (mindestens 60 s Abstand) erzeugen eine
+Admin-Warnung, keine automatische Aktion. Fehlende/gesunkene Zähler verwerfen
+die entsprechende Beweisbasis. Aggregierte Zähler kennen keine Prozessidentität;
+auch NCC-Mount-/Kapazitätsarbeit kann solche Anforderungen erzeugen.
+
+Die udev-Eigenschaften des physischen Laufwerks werden nur passiv gelesen;
+ID_ATA=0 ändert weder Sicherheitsentscheidung noch smartctl-SAT-Modus.
+Keine Schreibregeln, Host-D-Bus-Aufrufe, Tracefs-Nutzung oder zusätzliche
+Capabilities in NCC. Nur Administratoren sehen die Diagnose.

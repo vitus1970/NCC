@@ -1,4 +1,4 @@
-# NCC 0.3.4 – Erweiterte Standby-Diagnose
+# NCC 0.3.5 – Korrigierte SMART-Zeitsteuerung und Standby-Diagnose
 
 **Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC
@@ -48,13 +48,13 @@ erhalten; bei neuen Optionen überprüfen. Im Hardwaretest keine automatischen
 Updates aktivieren. Ein Wechsel zu einem anderen Repository bzw. einer anderen
 Branch-URL kann eine andere App-ID ergeben: nicht als In-Place-Update behandeln.
 
-## Einmaliger Backup-Standby-Test (optional, 0.3.4)
+## Einmaliger Backup-Standby-Test (optional, ab 0.3.3)
 
 Dieser Hardwaretest soll klären, ob das USB-SATA-Gehäuse den direkten
 ATA-STANDBY-IMMEDIATE-Befehl unterstützt. Der zuvor gesetzte Firmware-Timer
 bleibt unverändert. Ein angenommener Befehl beweist noch keine ruhende Spindel.
 
-1. Über den Home-Assistant-Store auf 0.3.4 aktualisieren. Beide privaten
+1. Über den Home-Assistant-Store auf 0.3.5 aktualisieren. Beide privaten
    Nur-Lese-Mounts, richtige USB-Geräte und SMART überprüfen. Die bisherige
    Standby-Timer-Konfiguration kann beibehalten werden.
 2. In der Add-on-Konfiguration `backup_standby_test_id` (Backup-HDD:
@@ -103,13 +103,13 @@ Festplatteninhalte werden auf GitHub übertragen. Keine erweiterten
 Linux-Capabilities und keine Schreib-Mounts; AppArmor erlaubt nur die
 präzise benannten privaten Marker. Keine Testauslösung über HTTP.
 
-## Manuelles Update von 0.3.3 (oder früher; nur als Rückfallweg)
+## Manuelles Update von 0.3.4 (oder früher; nur als Rückfallweg)
 
 1. NCC stoppen.
 2. ZIP entpacken und den gesamten Ordner `ncc/` über den vorhandenen lokalen Ordner
    `/addons/ncc/` kopieren. Vorhandene Dateien ersetzen. Ordner, Slug und Konfiguration
    bleiben gleich. Insbesondere config.yaml, Dockerfile, apparmor.txt und app/ aktualisieren.
-3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.4 aktualisieren.
+3. Im Add-on-Store nach Updates suchen, NCC öffnen und auf 0.3.5 aktualisieren.
    Der Image-Build installiert smartmontools. Falls das Update nicht angezeigt wird,
    App-Store neu laden und erneut suchen.
 4. **Schutzmodus eingeschaltet lassen.** UUIDs und Blockgeräte entsprechen der bisherigen
@@ -210,6 +210,55 @@ keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
   Leistungsmessung), nicht sofort aktiv abfragen. Die Ruhephase verhindert
   nur NCC-ATA-/SMART-Aufrufe an die Backup-HDD, nicht externe Host-Kommandos
   oder die unabhängige Kapazitätsmessung.
+
+## Neue Diagnose und Start-Zeitsteuerung in 0.3.5
+
+NCC 0.3.4 konnte beim Vergleich zweier leicht unterschiedlicher monotonic-Werte
+die initial fällige SMART-Abfrage immer wieder verschieben. 0.3.5 behebt dies.
+Die erste abgesicherte SMART-/Power-Abfrage ist nach bestätigtem Mount sofort
+fällig. Bei schlafender HDD werden weitere SMART-Befehle übersprungen; der
+Timer wartet wie bisher auf einen aktiven und frisch unauffälligen SMART-Zustand.
+Normale Intervalle, Ruhephase und Fehler-Abbrüche bleiben unverändert.
+
+Für den regulären Hardwaretest zuerst die Testnummer auf 0 lassen, SMART aktiv
+und bei bereits bestätigter Timer-Konfiguration den Timer beibehalten; Start
+und Mount können insbesondere eine schlafende HDD aufwecken. Prüfen, ob ein
+ATA-START/ENDE für jede Rolle protokolliert wird, ob der Timer nur bei gesundem
+aktivem Laufwerk bestätigt wird und die Anzeige des nächsten ATA-Termins
+plausibel ist. Keine SMART-Abfragen per Browser auslösen; passive Abtastung alle
+5 min ist kein zusätzlicher ATA-Zugriff.
+
+In der Administration erscheinen die udev-Eigenschaften des physischen
+Laufwerks (ID_ATA und ID_ATA_SMART_ACCESS) und SCSI-Anforderungen außerhalb
+eigener ATA-Befehle. Zwei getrennte beobachtete Anforderungsfenster innerhalb
+von 2 h, mit mindestens 60 s Abstand, ergeben einen Hinweis auf mögliche
+Fremdzugriffe. Während eines NCC-ATA-Fensters erfasste Kommandos werden nicht
+als fremd eingestuft, da auch parallele Aktivität enthalten sein kann.
+Nur neue Anforderungen zählen zur Warnung (nicht bloße Abschlüsse/Fehler).
+Fehlende oder zurückgesetzte Zähler verwerfen die aktuelle Beobachtungsbasis.
+Auch NCC-Mount-/Kapazitätsmessungen können außerhalb der ATA-Fenster auftauchen.
+Kein Prozessname, kein exakter Periodizitäts- oder Standby-Nachweis. Diese
+Details erscheinen ausschließlich im Adminstatus und in der Diagnose.
+
+### HAOS-Fremdzugriffe (nur manuelle Hostdiagnose)
+
+Im Test mit HAOS 19.0 / UDisks2 2.10.1 wurden regelmäßige externe
+SMART-/ATA-Abfragen mit Kernel-Trace bei beendetem NCC erfasst.
+Eine temporäre, nur für die eindeutig identifizierte Test-Backup-HDD passende
+udev-Regel mit ID_ATA=0 verhinderte im Vergleichstest die beobachteten UDisks2-
+Kommandos; die HDD wurde danach in Ruhe beobachtet. Dies ist ein gezielter
+versions-/systemabhängiger Workaround, keine generelle UDisks-Garantie.
+ID_ATA=0 blendet die ATA-basierte Verwaltung für Programme aus, die sich auf
+diese Eigenschaft stützen; Firmware-SMART bleibt unverändert. NCC selbst nutzt
+die USB-Topologie, EXT4-UUID, Kernel-DISKSEQ und expliziten SAT-Modus und
+ignoriert dieses Merkmal bei der Geräteauswahl. Vor dauerhaften Hostregeln
+weitere Hardwaretests, Backup und Rollback prüfen. Nur die bestätigten
+NAS-HDDs betreffen, nie die HAOS-Systemplatte. Eine nur unter /run/udev/rules.d
+angelegte Testregel verschwindet beim Neustart. NCC setzt, importiert oder
+entfernt keine udev-Regeln und deaktiviert keine HAOS-Dienste. Eine angezeigte
+Eigenschaft allein beweist nicht, dass andere Programme keine HDD-Zugriffe
+auslösen. Eine Host-SSH-Diagnose erfordert separate Admin-Autorisierung und
+soll nach Abschluss wieder geschlossen werden.
 
 ## Optionen
 
@@ -339,13 +388,15 @@ python3 -m unittest discover -s tests -v
 Administration http://127.0.0.1:8099/; Benutzer http://127.0.0.1:8098/.
 Simulation bindet nur localhost und greift nicht auf Festplatten zu.
 
-218 automatisierte Tests unter Python 3.12 prüfen zusätzlich den Einmaltest,
+245 automatisierte Tests unter Python 3.12 prüfen zusätzlich die korrigierte Startfälligkeit,
+die getrennten SCSI-Zeitfenster, passive udev-Diagnose sowie den Einmaltest,
 seine dauerhafte Beanspruchung, die I/O- und SMART-Schutzbedingungen,
 den ausbleibenden Wiederholungsversuch und das Beobachtungsfenster sowie die passive
 Kernelstatistik, Gerätegeneration, Messbasis, Zählerreset, fehlende Messungen,
 Flush/I/O-Aktivität, unveränderte ATA-Intervalle und Admin-Datenabgrenzung.
 Die SMART-Korrektur aus 0.3.1 wurde am Raspberry Pi bestätigt. Die passive Diagnose aus 0.3.2 wurde auf HAOS/ARM64 durch einen neunstündigen
-Test ohne beobachtete Block-I/O bestätigt. Der direkte Standby-Befehl und die
+Test ohne beobachtete Block-I/O bestätigt. UDisks2-Fremdzugriffe wurden mit der
+Host-Trace-Diagnose nachgewiesen; 0.3.5 ist auf HAOS/ARM64 noch zu testen. Der direkte Standby-Befehl und die
 Markerberechtigung sind auf echter Hardware noch nicht getestet. Der lokale Test
 verwendet simulierte Laufwerke, keinen realen smartctl-Aufruf und keine
 Container-Hardware. Keine externe Sicherheitsprüfung.

@@ -1,3 +1,19 @@
+# 0.3.5 – 01.01.2027
+- Korrigierter monotonic-Zeitvergleich: erste reguläre SMART-Abfrage nach
+  bestätigtem Mount sofort fällig, auch bei fortschreitender Subsekunden-Uhr.
+  Keine kurzen Wiederholungen im Standby; bestehende Timer-/SMART-Sicherheitsbedingungen,
+  Intervalle und Einmaltest-Ruhephase bleiben erhalten.
+- Admin: ID_ATA und ID_ATA_SMART_ACCESS aus passiven udev-Metadaten;
+  keine automatische Änderung von HAOS oder Firmware-SMART.
+- SCSI-Zeitfenster vor und nach NCC-ATA-Befehlen getrennt kennzeichnen;
+  Hinweis bei wiederholten Anforderungen außerhalb eigener ATA-Befehle.
+  Kein Nachweis eines bestimmten Prozesses oder des Spindelzustands.
+- Hardware-Vorbefund: UDisks2 2.10.1 erzeugte regelmäßige SMART-Zugriffe;
+  eine gezielte temporäre Host-Regel (ID_ATA=0) eliminierte die beobachteten
+  Zugriffe auf die Test-Backup-HDD. Keine private Gerätekennung im Repository.
+- Keine neuen Rechte, Dateifreigaben, produktiven Schreibzugriffe oder Host-Steuerung.
+  245 lokale automatisierte Tests bestanden; Hardwaretest der neuen Version auf HAOS/ARM64 steht noch aus.
+
 # 0.3.4 – 31.12.2026
 - Separate Power-Intervalle für Produktiv- und Backup-HDD: je 1440 min.
 - Passive Block-/SCSI-Diagnose alle 5 min; SCSI-Zähler optional, begrenzte Ereignishistorie.
