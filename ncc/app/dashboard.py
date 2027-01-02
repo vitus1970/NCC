@@ -124,23 +124,27 @@ def scsi_details(scsi):
             last=events[-1]
             extra += kv("Letzte beobachtete Änderung (bis)",timestamp(last.get("to_at"),seconds=True))
             extra += kv("Anforderungen / Abschlüsse / Fehler",f'{last["requests"]} / {last["completed"]} / {last["errors"]}')
-            extra += kv("Zeitfenster",{"outside_ata":"Außerhalb eigener ATA-Befehle",
-                                      "ata_window":"ATA-Befehlsfenster (inkl. paralleler Zugriffe)"}.get(last.get("scope"),"Nicht zugeordnet"))
+            extra += kv("Zeitfenster",{"outside_ata":"Außerhalb bekannter NCC-Aufträge",
+                                      "ata_window":"ATA-Befehlsfenster (inkl. paralleler Zugriffe)",
+                                      "backup_overlap":"Zeitlich überlappend mit NCC-Sicherungs-/Wiederherstellungsauftrag (gemischt möglich)",
+                                      "unclassified":"Nicht zuverlässig zuordenbar"}.get(last.get("scope"),"Nicht zugeordnet"))
+    if scsi.get("interval_scope") in ("backup_overlap","unclassified"):
+        extra += kv("Aktuelles Messfenster","NCC-Auftrag zeitlich überlappend" if scsi["interval_scope"]=="backup_overlap" else "Zuordnung unbestätigt")
     outside=scsi.get("outside_ata",{})
     state=outside.get("state")
     if state=="repeated":
-        extra += '<p class="warn">Wiederholte SCSI-Anforderungen außerhalb eigener ATA-Befehle: mögliche Fremdzugriffe.</p>'
+        extra += '<p class="warn">Wiederholte SCSI-Anforderungen außerhalb bekannter NCC-Aufträge: mögliche Fremdzugriffe.</p>'
     elif state=="observed":
-        extra += '<p class="warn">SCSI-Anforderungen außerhalb eigener ATA-Befehle beobachtet.</p>'
+        extra += '<p class="warn">SCSI-Anforderungen außerhalb bekannter NCC-Aufträge beobachtet.</p>'
     elif state=="quiet":
-        extra += kv("Außerhalb eigener ATA-Befehle","Keine Anforderungen in erfassten Vergleichsfenstern")
+        extra += kv("Außerhalb bekannter NCC-Aufträge","Keine Anforderungen in erfassten Vergleichsfenstern")
     else:
-        extra += kv("Außerhalb eigener ATA-Befehle","Noch kein bestätigtes Vergleichsfenster")
+        extra += kv("Außerhalb bekannter NCC-Aufträge","Noch kein bestätigtes Vergleichsfenster")
     if state in ("repeated","observed"):
         extra += kv("Beobachtungsfenster (letzte 2 h)",outside.get("windows"))
         extra += kv("Letzte Beobachtung (bis)",timestamp(outside.get("last_at"),seconds=True))
         extra += '<p class="muted">Auch Dateisystem- oder Mount-/Kapazitätszugriffe sind möglich; kein Prozessnachweis.</p>'
-    return extra+'<p class="muted">Summenzähler, einschließlich NCC-Kommandos. Keine Aussage über Verursacher oder Spindel; nicht alle USB-Kommandos sind sichtbar. Zeitfenster und Befehlsverlauf stehen in der Diagnose-JSON.</p>'
+    return extra+'<p class="muted">Summenzähler, einschließlich NCC-Kommandos. Zeitliche Überlappung ist kein Verursachernachweis; nicht alle USB-Kommandos sind sichtbar. Zeitfenster und Befehlsverlauf stehen in der Diagnose-JSON.</p>'
 
 def command_details(role):
     extra='<h3 style="margin-top:16px">Aktive Festplattenabfragen</h3>'
@@ -242,6 +246,36 @@ def space_card(role: dict, admin: bool) -> str:
             f'<p class="muted">{e(role["message"])}</p>{space}<div class="detail">{extra}</div></section>')
 
 
+def replacement_section(plan, state):
+    if not plan:
+        return ""
+    assigned=plan.get("assigned",{})
+    rows=""
+    for role,label in (("source","Produktiv-HDD"),("backup","Backup-HDD")):
+        d=assigned.get(role,{})
+        rows+=kv(label,(str(d["name"])+" · "+capacity(d.get("size_bytes"))) if d.get("name") else "Nicht bestätigt")
+    candidates=plan.get("candidates",[])
+    table=""
+    if candidates:
+        def size_hint(value):
+            return "Ja" if value is True else "Nein" if value is False else "Unbekannt"
+        for c in candidates:
+            hint=c.get("raw_size_at_least_previous",{})
+            table+=f'<tr><td>{e(c["name"])}<br>{e(c.get("model") or "—")}<br><code>{e(c.get("uuid") or "—")}</code></td><td>{e(capacity(c.get("size_bytes")))}</td><td>{e(c["message"])}</td><td>{e(size_hint(hint.get("source")))} / {e(size_hint(hint.get("backup")))}</td></tr>'
+        table='<div class="tablewrap"><table><thead><tr><th>Unzugeordnetes USB-Gerät</th><th>Rohgröße</th><th>Metadatenprüfung</th><th>Rohgröße ≥ bisher (Prod. / Backup)</th></tr></thead><tbody>'+table+'</tbody></table></div>'
+    else:
+        table='<p class="muted">Keine unzugeordneten USB-Dateisystemgeräte erkannt.</p>'
+    last=state.get("backup_last_result",{})
+    content_check=("Letzter regulärer Sicherungsstand enthält Dateien; Datenprüfung und Platzbedarf für Migration bleiben erforderlich."
+                   if last.get("files",0)>0 else "Noch keine bestätigte Sicherung echter Nutzdateien; kein Austausch freigegeben.")
+    return f'''<section class="card section"><h2>Festplattenaustausch vorbereiten</h2>
+      <p class="warn">Nur Planung: keine Änderung von UUIDs, Mounts oder Daten und keine automatische Formatierung.</p>
+      {rows}{table}<p class="muted">Rohgrößenvergleich ist keine Platz-, SMART- oder Schreibfreigabe.</p>
+      <p>{e(content_check)}</p>
+      <p class="muted">Vor späterer Migration: alten Sicherungsstand unabhängig prüfen, Zielfestplatte eindeutig identifizieren,
+       tatsächlich verfügbaren Speicher und SMART prüfen, Dienste stoppen und erst nach vollständiger Prüfung umschalten.
+       Alte Sicherungsstände und ursprüngliche Quell-UUID erhalten. Keine HDD während eines Auftrags entfernen.</p></section>'''
+ 
 def render(state: dict, admin: bool, *, control_token=None, requested=False) -> bytes:
     mode = state["mode"]
     tone = "ok" if mode == "read_write" else "bad" if mode == "offline" else "warn"
@@ -273,13 +307,24 @@ def render(state: dict, admin: bool, *, control_token=None, requested=False) -> 
             access+=kv("Testdatei-Lauf: Dauer",duration(fixture.get("duration_seconds")))
             if all(fixture.get(k) is True for k in ("unchanged_linked","deleted_retained","changed_retained")):
                 access+=kv("Versionierungstest","Hardlinks, Änderungen und gelöschte Dateien geprüft")
+        restore=state.get("restore_last_result",{})
+        if restore.get("at"):
+            access+=kv("Letzter Wiederherstellungstest",timestamp(restore["at"]))
+            access+=kv("Wiederhergestellte geprüfte Dateien",restore.get("verified_files","—"))
+            access+=kv("Wiederhergestellter Umfang",capacity(restore.get("bytes")))
+            access+=kv("Wiederherstellungstest: Dauer",duration(restore.get("duration_seconds")))
+            access+=kv("Zuletzt gesicherte Testgenerationen","Bestätigt" if restore.get("matches_latest_fixture") else "Frühere Testgenerationen; erneut prüfen")
+        policy=state.get("policy_last_result",{})
+        if policy.get("at"):
+            access+=kv("Letzter Sperrlogik-Selbsttest",timestamp(policy["at"]))
+            access+=kv("Simulierte Prüfbedingungen",f'{policy.get("passed","—")} / {policy.get("checks","—")} bestanden')
         progress=state.get("backup_progress",{})
         if "fixture_generation" in progress:
             access+=kv("Testdatei-Generation",str(progress["fixture_generation"])+" / 2")
         if "percent" in progress:
             access+=kv("Rsync-Fortschritt",str(progress["percent"])+" %")
         if "files" in progress:
-            access+=kv("Testdateien im Lauf" if state.get("backup_kind")=="fixture" else "Dateien im Bestand",str(progress["files"]))+kv("Datenumfang",capacity(progress.get("bytes")))
+            access+=kv("Testdateien im Lauf" if state.get("backup_kind") in ("fixture","restore") else "Dateien im Bestand",str(progress["files"]))+kv("Datenumfang",capacity(progress.get("bytes")))
         if "verified_files" in progress:
             access+=kv("SHA-256-geprüfte Dateien",str(progress["verified_files"]))
         if state.get("backup_next_at"):
@@ -295,13 +340,16 @@ def render(state: dict, admin: bool, *, control_token=None, requested=False) -> 
             if requested:
                 access+='<p class="warn">Auftrag übergeben. Status aktualisieren; Erfolg wird erst nach Prüfung bestätigt.</p>'
             if control_token:
+                restore_button=('<button type="submit" formaction="backup/restore">Wiederherstellungstest starten</button>' if fixture.get("at")
+                                else '<button type="button" disabled title="Zuerst Testdatei-Lauf abschließen">Wiederherstellungstest starten</button>')
                 access+=f'''<form method="post" action="backup/start" class="detail">
                     <input type="hidden" name="token" value="{e(control_token)}">
                     <label for="backup-password">Kennwort für Sicherungsstart</label>
                     <input id="backup-password" type="password" name="password" required minlength="12" maxlength="128" autocomplete="current-password">
                     <div class="actions"><button type="submit">Sicherung starten</button>
-                    <button type="submit" formaction="backup/test">Testdatei-Lauf starten</button></div>
-                    <p class="muted">Testdateien: zwei isolierte Generationen auf der Backup-HDD, keine Änderung der Produktiv-HDD.</p></form>'''
+                    <button type="submit" formaction="backup/test">Testdatei-Lauf starten</button>
+                    {restore_button}<button type="submit" formaction="backup/policy">Sperrlogik testen</button></div>
+                    <p class="muted">Wiederherstellungstest: liest beide Testgenerationen, kopiert nur in temporären Speicher; beide HDDs bleiben RO. Sperrlogik: simulierte Fehlerfälle ohne Festplattenzugriff.</p></form>'''
             elif state.get("backup_web_configured"):
                 access+='<p class="muted">Web-Auftragskanal beschäftigt oder nicht verfügbar. Seite bei Bedarf neu laden.</p>'
             else:
@@ -362,6 +410,8 @@ def render(state: dict, admin: bool, *, control_token=None, requested=False) -> 
             {reason_html}{warnings}{buttons}</section>
             <section class="card section"><h2>Erkannte USB-Dateisystemgeräte</h2>
             <p class="muted">Geräteidentität aus Kernel-/udev-Informationen. Die Einbindungsdiagnose steht oben.</p>{table}</section>'''
+    if admin and not state["demo"]:
+        admin_content+=replacement_section(state.get("replacement_plan"),state)
     stale = " · Veraltet!" if state["stale"] else ""
     if not state["demo"] and state.get("smart_state") in ("error","unknown","stopped") and state.get("mount_state")=="mounted":
         smart_banner='<p class="warn">SMART-Überwachung nicht bestätigt. Keine produktiven Dateifreigaben.</p>'

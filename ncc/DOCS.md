@@ -1,8 +1,56 @@
-# NCC 0.4.1 – Kontrollierter Datensicherungstest
+# NCC 0.4.2 – Kontrollierter Sicherungs- und Wiederherstellungstest
 
 **Keine produktive Dateifreigabe. Schutzmodus eingeschaltet lassen.** Das Update
 ändert keine HAOS-Regeln. Die bisherigen UUIDs, Blockgeräte und Standby-Einstellungen
 bleiben gültig. Neue Funktionen sind standardmäßig deaktiviert.
+
+## Neu in 0.4.2: Wiederherstellung, Sperrlogik und Austauschplanung
+
+Bei Update von 0.4.1 alle Optionen und Laufwerksidentitäten unverändert lassen.
+Die bereits erfolgreichen Testgenerationen und bisherigen Nutzdaten-Sicherungsstände
+bleiben erhalten (solange das konfigurierte Laufwerkspaar unverändert ist). Kein
+neues Kennwort und keine neue Sicherungsnummer notwendig. Die bisherige Kennwort-
+Einstellung schützt nun vier feste manuelle Aufträge.
+
+1. In der NCC-Administration unter „Zugriff und Backup“ **Wiederherstellungstest starten**.
+   Voraussetzung: letzter erfolgreicher Testdatei-Lauf desselben Paares (auch aus 0.4.1).
+   NCC liest ausschließlich dessen zwei bekannte, private Testgenerationen, prüft
+   Verzeichnisstruktur, Dateityp, Größe, Berechtigung und unabhängig bekannte
+   SHA-256-Sollinhalte. Kopiert beide Generationen per Rsync in ein neues privates
+   temporäres Laufzeitverzeichnis und prüft erneut die Sollinhalte – einschließlich
+   der im zweiten Stand geänderten, neu angelegten bzw. gelöschten Dateien. Die
+   wiederhergestellten Dateien dürfen keine Hardlinks zu den Archivdateien sein.
+   Erwartet: 2 Generationen, 6 Dateien, 2.097.212 Byte (logische Größe beider Stände).
+   Das Testziel wird danach entfernt; beide HDDs bleiben den ganzen Lauf RO.
+   Frische SMART-Prüfung beider HDDs vor und nach dem Test; die bestehende manuelle
+   Rettungsausnahme für die kritische Quelle bleibt unverändert. Backup muss
+   gesund sein. Es handelt sich nicht um eine Wiederherstellung echter Nutzdaten,
+   Berechtigungen oder einer kompletten Festplatte.
+2. Nach Abschluss und Freigabe des Auftragskanals **Sperrlogik testen**.
+   Der Selbsttest führt 15 simulierte Prüfbedingungen aus (fehlendes Laufwerk,
+   falscher Mountmodus, fehlerhaftes/unklares/unvollständiges SMART, Platzmangel,
+   begrenzte manuelle Rettungsausnahme sowie positive Gegenproben). Er nutzt dieselben
+   reinen Prüfregeln wie der reale Job. Kein SMART-Befehl, Mountwechsel oder
+   HDD-Zugriff durch den Selbsttest. Reale Geräteausfälle sind dadurch nicht
+   vollständig nachgestellt; CI testet zusätzlich Controller-/Mountfehler.
+   Keine HDD bei eingeschaltetem oder laufendem Sicherungsdienst abziehen.
+3. Diagnose herunterladen. Wiederherstellung und Sperrlogik haben eigene Ergebnis-
+   felder, ohne regulären Sicherungszeitplan oder letzten Nutzdatenstand zu ändern.
+   Eine neue Testgeneration muss erneut wiederhergestellt werden; frühere
+   Testergebnisse bleiben gekennzeichnet.
+4. Unter **Festplattenaustausch vorbereiten** zeigt NCC aus gecachten Kernel-/udev-
+   Metadaten die zugeordneten HDDs und mögliche zusätzliche, nicht zugeordnete
+   USB-EXT4-Ganzdatenträger mit Rohgrößenvergleich. Keine Schreib-/Formatierfreigabe,
+   kein Identitätswechsel, kein Mount neuer Laufwerke und keine Konfigurationsänderung.
+   Kapazität, SMART, Archivlinie (alte Quell-UUID), geprüfter nichtleerer Nutzdatenstand
+   und ein sicherer Migrationsablauf bleiben Gegenstand einer späteren Version.
+5. Die bisherigen langen Intervalle und der Standby-Timer bleiben unverändert.
+   Das zusätzliche begrenzte Laufzeitprotokoll der eigenen NCC-Aufträge korreliert
+   passive SCSI-Messfenster zeitlich. Bei Überlappung sind gemischte Zugriffe
+   möglich; sie werden nicht als gesicherte Fremdzugriffe oder ausschließlich NCC
+   ausgegeben. Unvollständige Historie bleibt unklassifiziert. Keine zusätzlichen
+   HDD-Abfragen zur Zuordnung; das tatsächliche Aufwachen beim Wiederherstellungstest
+   ist erwartungsgemäß.
 
 ## Neu in 0.4.1: Test ohne Neustart und lokale Zeit
 
@@ -37,7 +85,7 @@ Fallback; alte Protokollzeilen werden nicht umgeschrieben. Dauer wird monoton ge
 
 ## Erster Test auf HAOS
 
-1. Im App-Store auf Version 0.4.1 aktualisieren. Sicherung zunächst ausgeschaltet lassen.
+1. Im App-Store auf Version 0.4.2 aktualisieren. Sicherung zunächst ausgeschaltet lassen.
    Die vorhandene Diagnose mit zwei RO-Mounts, SMART und Standby prüfen.
 2. In NCC → Konfiguration: Nur-Lese-Einbindung, SMART und die beiden korrekten USB-EXT4-UUIDs/
    Geräte unverändert lassen. Backup-Standby-Testnummer = 0.
@@ -57,7 +105,7 @@ Fallback; alte Protokollzeilen werden nicht umgeschrieben. Dauer wird monoton ge
    NCC neu starten. Die alte Nummer bleibt dauerhaft verbraucht, auch bei Fehler oder Abbruch.
    Eine fehlgeschlagene Sicherung wird nie als Erfolg angezeigt.
 
-## Optionen 0.4.1
+## Optionen 0.4.2
 
 | Schlüssel | Bedeutung | Standard |
 |---|---|---|
@@ -80,7 +128,7 @@ Zustand blockiert die Sicherung; „kritische Quelle erlauben“ ist keine autom
 Quelle bleibt immer RO. Nach frischer SMART-Prüfung beider eindeutiger USB-EXT4-Geräte
 wird nur Backup aus- und RW wieder eingehängt; danach synchronisiert, ausgehängt und
 erneut RO eingebunden. Private Namespaces, AppArmor und Blockgeräteidentität bleiben
-zwingend; niemals Schutzmodus abschalten. Der HTTP-Prozess hat keine Laufwerks-/Schreibrechte; nur ein eingeschränkter, optionaler Auftragskanal für zwei feste Jobs, mit Kennwort und Einmal-Token. Keine Pfade oder Systembefehle vom Web.
+zwingend; niemals Schutzmodus abschalten. Der HTTP-Prozess hat keine Laufwerks-/Schreibrechte; nur ein eingeschränkter, optionaler Auftragskanal für vier feste Jobs, mit Kennwort und Einmal-Token. Keine Pfade oder Systembefehle vom Web.
 Rsync läuft ohne Netzwerk in demselben privaten Namespace mit reduzierten Linux-Capabilities.
 
 Unter `NCC_Backup/source-<Quell-UUID>/snapshot-<UTC>-<ID>/` auf der Backup-HDD liegt pro

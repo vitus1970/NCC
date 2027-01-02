@@ -1,5 +1,5 @@
 name: "NCC – NAS Control Center"
-version: "0.4.1"
+version: "0.4.2"
 slug: "ncc"
 description: "USB drive diagnostics and opt-in incremental backup test (no file sharing)"
 arch:

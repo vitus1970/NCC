@@ -43,6 +43,8 @@ class MountWorker:
         logging.info("Einbindung: %s – %s", state, message)
 
     def verify_pair(self):
+        if set(self.mounted)!={"source","backup"}:
+            raise MountError("Beide Mounts müssen bestätigt sein.")
         bindings = self.bindings()
         for role, mounted in self.mounted.items():
             self.backend.verify(mounted,bindings[role])
@@ -178,10 +180,11 @@ def main():
             if worker.config.backup_enabled:
                 from backup_job import Controller
                 from smart import Runner
+                from backup_activity import Journal
                 try:
                     runner=Runner()
                     runner.preflight(worker.config.standby_minutes,False,backup_enabled=True)
-                    controller=Controller(worker,stop,runner=runner,inbox=inbox)
+                    controller=Controller(worker,stop,runner=runner,inbox=inbox,activity=Journal())
                 except (OSError,RuntimeError,ValueError) as err:
                     publish_backup({"state":"blocked","message":str(err)[:300]})
                     logging.error("Sicherungsdienst nicht verfügbar: %s",err)

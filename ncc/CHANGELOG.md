@@ -1,3 +1,16 @@
+## 0.4.2 – Wiederherstellungstest und sichere Austauschvorbereitung
+
+- Wiederherstellung der zwei bestätigten synthetischen Testgenerationen (auch 0.4.1)
+  in temporären privaten Speicher, Soll-SHA-256 und unabhängige Kopien; beide HDDs RO.
+- 15 gemeinsam mit echtem Auftrag genutzte simulierte Sperrbedingungen; keine Hardwarezugriffe
+  durch Selbsttest. Zusätzliche echte Job-Startprüfung: beide RO-Mounts, vollständiges
+  unauffälliges Backup-SMART und freie Reserve vor RW-Mount.
+- Separate Wiederherstellungs-/Sperrtest-Ergebnisse, bisheriger Sicherungsstand und Zeitplan erhalten.
+- Zeitliche Zuordnung eigener Backup-/Wiederherstellungsfenster zur passiven SCSI-Diagnose;
+  keine pauschale Verursacherzuordnung oder zusätzlichen Festplattenabfragen.
+- Nur lesende Austauschplanung anhand gecachter USB-/EXT4-Identität und Rohgrößenvergleich.
+  Noch keine Nutzdatenmigration oder produktiven Dateifreigaben.
+
 ## 0.4.1 – Lokale Zeit und manueller Web-Auftrag
 
 - HA-Zeitzone inklusive Sommer-/Winterzeit in Log und Oberfläche; UTC intern unverändert.

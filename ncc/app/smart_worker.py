@@ -16,13 +16,14 @@ from smart_state import write_smart
 from block_io import Tracker, read_counters, observation
 from standby_test import Claims, QUIET_SECONDS, SMART_MAX_AGE
 from backup_state import hardware_lock
+from backup_activity import read_activity, scope as activity_scope
 from scsi_io import Tracker as ScsiTracker, read_counters as read_scsi, delta as scsi_delta
 
 CAP_SYS_RAWIO=17
 _UNSAMPLED=object()
 
 class Worker:
-    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters,claims=None,scsi_reader=read_scsi):
+    def __init__(self,config,runner,scanner=scan,mount_reader=read_state,publish=write_smart,clock=monotonic,io_reader=read_counters,claims=None,scsi_reader=read_scsi,activity_reader=read_activity):
         self.cfg=config
         self.runner=runner
         self.scanner=scanner
@@ -32,6 +33,7 @@ class Worker:
         self.io_reader=io_reader
         self.io_trackers={}
         self.scsi_reader=scsi_reader
+        self.activity_reader=activity_reader
         self.scsi_trackers={}
         self.claims=claims if claims is not None else Claims()
         self.test_finished=False
@@ -174,18 +176,23 @@ class Worker:
     def sample_scsi(self,role,*,values=_UNSAMPLED,command_window=False):
         if values is _UNSAMPLED:
             values=self.scsi_values(role)
-        sample=self.scsi_trackers[role].sample(values,self.clock(),command_window=command_window)
+        tracker=self.scsi_trackers[role]
+        record=self.activity_reader() if self.cfg.backup_enabled and not command_window else None
+        now=self.clock()
+        classification=activity_scope(record,tracker.previous_mono,now) if self.cfg.backup_enabled and not command_window else None
+        sample=tracker.sample(values,now,command_window=command_window,interval_scope=classification)
         previous=self.roles[role].get("scsi_io",{})
         self.roles[role]["scsi_io"]=sample
         if sample["state"]=="observed" and any(sample["interval"].values()):
             logging.info("%s: SCSI-Zähler geändert (%s): %s",role,
-                         "ATA-Befehlsfenster" if command_window else "außerhalb eigener ATA-Befehle",
+                         {"ata_window":"ATA-Befehlsfenster","backup_overlap":"zeitlich überlappend mit NCC-Auftrag (gemischt möglich)",
+                          "unclassified":"Zuordnung unbestätigt","outside_ata":"außerhalb bekannter NCC-Aufträge"}.get(sample["interval_scope"],"unbekannt"),
                          sample["interval"])
         elif previous.get("state")!=sample["state"] and sample["state"]=="unknown":
             logging.info("%s: passive SCSI-Zähler nicht verfügbar.",role)
         if (sample["outside_ata"]["state"]=="repeated"
                 and previous.get("outside_ata",{}).get("state")!="repeated"):
-            logging.warning("%s: Wiederholte SCSI-Anforderungen außerhalb eigener ATA-Befehle; "
+            logging.warning("%s: Wiederholte SCSI-Anforderungen außerhalb bekannter NCC-Aufträge; "
                             "mögliche Fremdzugriffe, Verursacher nicht bestimmt.",role)
         return sample
 
