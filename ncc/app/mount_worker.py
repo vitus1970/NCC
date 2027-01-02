@@ -1,4 +1,4 @@
-"""Privileged, network-isolated worker. No network listener, no command input."""
+"""Privileged, network-isolated mount and opt-in backup worker. No network listener or HTTP commands."""
 from __future__ import annotations
 from dataclasses import asdict
 import logging
@@ -9,7 +9,8 @@ from time import monotonic
 from inventory import scan, match_pair
 from mount_core import Binding, LinuxBackend, MountError
 from mount_state import state_record, write_state, iso_now
-from privileges import restrict_caps, require_mount_profile, CAP_SYS_ADMIN, CAP_DAC_OVERRIDE
+from privileges import restrict_caps, require_mount_profile, CAP_SYS_ADMIN, CAP_DAC_OVERRIDE, CAP_SETPCAP
+from backup_state import publish_backup
 
 class MountWorker:
     def __init__(self, config, backend, scanner=scan, publisher=write_state, clock=monotonic):
@@ -28,6 +29,8 @@ class MountWorker:
         a,b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if a.state != "detected" or b.state != "detected":
             raise MountError(f"Zuordnung unvollständig: Produktiv-HDD: {a.message} Backup-HDD: {b.message}")
+        if self.config.backup_enabled and any(m.partition.device_type!="disk" for m in (a,b)):
+            raise MountError("Sicherungstest unterstützt nur direkt formatierte USB-SATA-HDDs.")
         return {"source": Binding.from_partition(a.partition), "backup": Binding.from_partition(b.partition)}
 
     def publish(self, state, message, roles=None):
@@ -94,6 +97,23 @@ class MountWorker:
             self.fail(str(err))
             return False
 
+    def switch_backup(self, writable):
+        if not self.config.backup_enabled or self.failed:
+            raise MountError("Sicherungs-Mount nicht freigegeben.")
+        bindings = self.verify_pair()
+        current = self.mounted.get("backup")
+        if current is None:
+            raise MountError("Backup-Mount nach Fehler nicht mehr bestätigt.")
+        if current.writable == writable:
+            return
+        self.backend.unmount(current)
+        del self.mounted["backup"]
+        if self.bindings() != bindings:
+            raise MountError("Laufwerksidentität beim Mountwechsel verändert.")
+        self.mounted["backup"] = self.backend.mount("backup", bindings["backup"],
+                                                   self.config.backup_device, writable=writable)
+        self.verify_pair()
+
     def tick(self):
         if self.failed or set(self.mounted) != {"source","backup"}:
             return False
@@ -142,14 +162,43 @@ def main():
     try:
         try:
             require_mount_profile()
-            restrict_caps({CAP_SYS_ADMIN,CAP_DAC_OVERRIDE})
+            caps={CAP_SYS_ADMIN,CAP_DAC_OVERRIDE}
+            if worker.config.backup_enabled:
+                caps.update({CAP_SETPCAP,17})  # SYS_RAWIO for explicitly requested fresh SMART
+            restrict_caps(caps)
         except (OSError, RuntimeError) as err:
             worker.fail(str(err))
             return 1
         if worker.start():
-            while not stop.wait(worker.config.scan_interval_minutes * 60):
-                if not worker.tick():
-                    return 1
+            if worker.config.backup_enabled:
+                from backup_job import Controller
+                from smart import Runner
+                try:
+                    runner=Runner()
+                    runner.preflight(worker.config.standby_minutes,False,backup_enabled=True)
+                    controller=Controller(worker,stop,runner=runner)
+                except (OSError,RuntimeError,ValueError) as err:
+                    publish_backup({"state":"blocked","message":str(err)[:300]})
+                    logging.error("Sicherungsdienst nicht verfügbar: %s",err)
+                    controller=None
+                next_check=monotonic()+worker.config.scan_interval_minutes*60
+                while not stop.is_set() and not worker.failed:
+                    if monotonic()>=next_check:
+                        if not worker.tick(): return 1
+                        next_check=monotonic()+worker.config.scan_interval_minutes*60
+                    if controller:
+                        try:
+                            controller.poll()
+                        except (OSError,RuntimeError,ValueError) as err:
+                            publish_backup({"state":"failed","message":"Sicherungs-Metadaten oder Steuerung fehlgeschlagen."})
+                            logging.error("Sicherungssteuerung beendet: %s",err)
+                            controller=None
+                        if worker.failed: return 1
+                    stop.wait(5)
+            else:
+                while not stop.wait(worker.config.scan_interval_minutes * 60):
+                    if not worker.tick():
+                        return 1
         return 1 if worker.failed else 0
     finally:
         worker.stop()

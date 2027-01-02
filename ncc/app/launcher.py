@@ -15,6 +15,7 @@ from mount_state import RUN_DIR, write_state, read_state, state_record
 from mount_core import MOUNT_ROOT
 from privileges import restrict_caps
 from smart_state import write_smart,read_smart
+from backup_state import publish_backup
 
 APP = Path("/opt/ncc")
 
@@ -39,6 +40,7 @@ def main():
                              "Einbindungsprozess noch nicht gestartet." if cfg.mount_enabled else "Einbindung deaktiviert."))
     write_smart(state_record("starting" if cfg.mount_enabled and cfg.smart_enabled else "disabled",
                              "SMART-Prozess wird gestartet." if cfg.mount_enabled and cfg.smart_enabled else "SMART deaktiviert."))
+    publish_backup({"state":"idle" if cfg.backup_enabled and not cfg.error else "disabled"})
     stop=Event()
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt)
@@ -70,6 +72,8 @@ def main():
                 if read_state().get("state") not in ("error","stopped"):
                     write_state(state_record("error","Einbindungsprozess unerwartet beendet. Keine Freigabe."))
                 logging.warning("Einbindungsprozess beendet (Code %s). Diagnose bleibt verfügbar.",worker.returncode)
+                if cfg.backup_enabled:
+                    publish_backup({"state":"failed","message":"Einbindungsprozess beendet. Sicherung nicht bestätigt."})
                 worker=None
             if smart is not None and smart.poll() is not None:
                 if read_smart().get("state") not in ("error","stopped"):

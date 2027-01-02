@@ -1,7 +1,7 @@
 name: "NCC – NAS Control Center"
-version: "0.3.5"
+version: "0.4.0"
 slug: "ncc"
-description: "Read-only USB drive mounting, SMART and standby diagnostics (no file sharing yet)"
+description: "USB drive diagnostics and opt-in incremental backup test (no file sharing)"
 arch:
   - aarch64
   - amd64
@@ -39,6 +39,10 @@ options:
   standby_timer_enabled: false
   standby_minutes: 30
   backup_standby_test_id: 0
+  backup_enabled: false
+  backup_request_id: 0
+  backup_interval_hours: 0
+  backup_allow_critical_source: false
 schema:
   source_uuid: str
   backup_uuid: str
@@ -57,3 +61,7 @@ schema:
   standby_timer_enabled: bool
   standby_minutes: int(1,330)
   backup_standby_test_id: int(0,9999)
+  backup_enabled: bool
+  backup_request_id: int(0,9999)
+  backup_interval_hours: int(0,720)
+  backup_allow_critical_source: bool

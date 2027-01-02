@@ -1,4 +1,92 @@
-# NCC 0.3.5 – Korrigierte SMART-Zeitsteuerung und Standby-Diagnose
+# NCC 0.4.0 – Kontrollierter Datensicherungstest
+
+**Keine produktive Dateifreigabe. Schutzmodus eingeschaltet lassen.** Das Update
+ändert keine HAOS-Regeln. Die bisherigen UUIDs, Blockgeräte und Standby-Einstellungen
+bleiben gültig. Neue Funktionen sind standardmäßig deaktiviert.
+
+## Erster Test auf HAOS
+
+1. Im App-Store auf Version 0.4.0 aktualisieren. Sicherung zunächst ausgeschaltet lassen.
+   Die vorhandene Diagnose mit zwei RO-Mounts, SMART und Standby prüfen.
+2. In NCC → Konfiguration: Nur-Lese-Einbindung, SMART und die beiden korrekten USB-EXT4-UUIDs/
+   Geräte unverändert lassen. Backup-Standby-Testnummer = 0.
+3. **Datensicherung (Testbetrieb) aktivieren** = ein; **Manuelle Sicherungsnummer** = 1
+   (oder eine andere bisher in 0.4.x unbenutzte Nummer); **Automatische Sicherung** = 0.
+4. Normale Voraussetzung sind unauffällige SMART-Werte auf beiden HDDs. Nur für einen
+   bewussten manuellen Rettungstest einer bekannten kritischen Quelle kann „Kritische
+   Produktiv-HDD … erlauben“ aktiviert werden. Die Backup-HDD muss auch dann gesund sein.
+   Keine wertvollen Daten auf einer bereits kritischen HDD verwenden.
+5. Speichern und NCC neu starten. Die Seite aktualisiert sich alle 60 Sekunden; die Sicherungs-
+   phase, Rsync-Fortschritt und geprüfte Dateien werden angezeigt. Der Lauf weckt beide HDDs
+   gezielt für frische SMART-Diagnose und Dateiübertragung. Der Standby-Timer bleibt unverändert.
+6. Erwartet: checking → scanning → copying → verifying → committing → closing → success,
+   danach beide private RO-Mounts. Auch eine leere Quelle (nur lost+found) kann einen leeren
+   Sicherungsstand erfolgreich erzeugen; das prüft aber noch keine Nutzdatenübertragung.
+7. Diagnose herunterladen. Für erneuten manuellen Lauf eine neue Nummer setzen, speichern,
+   NCC neu starten. Die alte Nummer bleibt dauerhaft verbraucht, auch bei Fehler oder Abbruch.
+   Eine fehlgeschlagene Sicherung wird nie als Erfolg angezeigt.
+
+## Optionen 0.4.0
+
+| Schlüssel | Bedeutung | Standard |
+|---|---|---|
+| backup_enabled | Opt-in Testbetrieb | false |
+| backup_request_id | 0 = aus; 1–9999 einmaliger Auftrag | 0 |
+| backup_interval_hours | 0 = aus; 24–720 Stunden zwischen Versuchen | 0 |
+| backup_allow_critical_source | Nur manueller Rettungstest bei eindeutig kritischer Quelle | false |
+
+Manuelle Aufträge haben Vorrang. Ein aktivierter Zeitplan startet den ersten Versuch,
+wenn noch kein Versuch für dieses Laufwerkspaar verzeichnet wurde; weitere Versuche
+sind ab dem letzten Start fällig. Die gespeicherten Zeiten sind UTC; der Zeitplan ist
+ein Stundenintervall, kein Kalendertermin. Kein dauerhaftes Hochfrequenz-Polling der
+Festplatten: die Steuerung prüft die Fälligkeit im RAM bzw. Add-on-Datenverzeichnis.
+Der gleichzeitige Standby-Einmaltest ist nicht erlaubt. Ein nicht bestätigter SMART-
+Zustand blockiert die Sicherung; „kritische Quelle erlauben“ ist keine automatische Ausnahme.
+
+## Speicher- und Sicherheitsmodell
+
+Quelle bleibt immer RO. Nach frischer SMART-Prüfung beider eindeutiger USB-EXT4-Geräte
+wird nur Backup aus- und RW wieder eingehängt; danach synchronisiert, ausgehängt und
+erneut RO eingebunden. Private Namespaces, AppArmor und Blockgeräteidentität bleiben
+zwingend; niemals Schutzmodus abschalten. Der HTTP-Prozess hat keine Schreibsteuerung.
+Rsync läuft ohne Netzwerk in demselben privaten Namespace mit reduzierten Linux-Capabilities.
+
+Unter `NCC_Backup/source-<Quell-UUID>/snapshot-<UTC>-<ID>/` auf der Backup-HDD liegt pro
+Erfolg ein vollständiger Dateibaum. Unveränderte Dateien können als Hardlinks zum
+letzten bestätigten Stand gespeichert werden. Kein --delete, kein --inplace, keine
+automatische Aufräumaktion. Gelöschte oder überschriebenen Dateien bleiben in älteren
+Ständen, sofern diese vorhanden sind. Unfertige Stände heißen `incomplete-...` und werden
+nicht als frühere Sicherungen benutzt. Das Add-on speichert Auftragsstatus und letzte
+erfolgreiche Generation auf seiner eigenen persistenten Datenpartition. Ein neuer
+Laufwerkspaarwechsel beginnt mit einem vollständigen Stand, ohne alte Stände zu löschen.
+
+Der SHA-256-Vergleich prüft Dateiinhalt und Namens-/Verzeichnisstruktur zwischen Quelle
+und neuem Stand; er liest den gesamten Bestand. Das spart Speicherplatz, aber nicht
+alle Lesezugriffe. Der Stand wird erst nach Vergleich und syncfs veröffentlicht;
+Erfolg wird erst nach gesunder Nachprüfung und Rückkehr zu RO gemeldet. Bei Fehler nach
+Veröffentlichung (z.B. RO-Mount fehlgeschlagen) kann ein bereits geprüfter Ordner
+vorhanden sein, der aber nicht als letzter bestätigter Stand gespeichert und nicht wiederverwendet wird.
+Normale Dateien und Verzeichnisse werden unterstützt, Verzeichnis lost+found im
+Wurzelverzeichnis wird ignoriert. Symbolische Links/Spezialdateien führen zum Abbruch.
+Zeiten werden soweit durch rsync unterstützt erhalten; Eigentümer, ACL, xattrs und
+ursprüngliche Berechtigungen sind in diesem Test keine Wiederherstellungsgarantie.
+Sicherungsdateien erhalten private Root-Berechtigungen. Hardlinks zwischen Quell-
+Dateien werden nicht als solche nachgebildet. Keine automatische Aufbewahrungs-/Löschpolitik.
+
+Bei Platzmangel, I/O-Fehler, Identitätswechsel, fehlender SMART-Bestätigung oder
+Abbruch bleibt die Quelle RO und die letzte bestätigte Sicherung erhalten.
+Ein im Kernel blockierter I/O kann eine saubere Beendigung verzögern; nicht einfach
+USB-Geräte abziehen. Ein erfolgreich geprüfter Stand ist kein Ersatz für ein
+unabhängiges Offline-/Offsite-Backup. Die konkrete RW-Mount-/AppArmor-Funktion auf
+HAOS ARM64 muss noch mit echter Hardware getestet werden; keine produktive Nutzung.
+
+---
+
+## Historische Hardware-Dokumentation 0.3.5
+
+Die folgenden Hardware- und Standby-Abschnitte dokumentieren den vorherigen Stand;
+Aussagen zu ausschließlich RO-Mounts gelten bei deaktiviertem Sicherungstest.
+
 
 **Entwicklungs- und Hardwaretest**, kein produktiver NAS-Server. Vorher HA-Sicherung
 erstellen und wichtige Daten separat sichern. Beide HDDs sollen ausschließlich NCC

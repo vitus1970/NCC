@@ -41,7 +41,12 @@ jobs:
       - name: Echter smartctl-Syntax-Test ohne Laufwerke
         run: |
           docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
-            --entrypoint python3 ncc-ci:local -c 'from smart import Runner; r=Runner(); print(r.version()); r.preflight(30, True, True); print("SMART-Syntax-Selbsttest bestanden.")'
+            --entrypoint python3 ncc-ci:local -c 'from smart import Runner; r=Runner(); print(r.version()); r.preflight(30, True, True, True); print("SMART-Syntax-Selbsttest bestanden.")'
+
+      - name: Rsync und syncfs im Container prüfen
+        run: |
+          docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
+            --entrypoint python3 ncc-ci:local -c 'import tempfile; from backup import sync_disk; import subprocess; subprocess.run(["/usr/bin/rsync","--version"],check=True); d=tempfile.TemporaryDirectory(); sync_disk(d.name); d.cleanup()'
 
       - name: Installationspaket erstellen
         run: python3 scripts/package.py --test-log .ci/TESTERGEBNIS.txt

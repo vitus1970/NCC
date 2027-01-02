@@ -1,20 +1,16 @@
-# NCC – NAS Control Center 0.3.5
+# NCC – NAS Control Center 0.4.0
 
-Dritter Entwicklungsschritt für Home Assistant OS auf dem Raspberry Pi 5 (ARM64; AMD64
-als zusätzliche Zielarchitektur). Baut auf dem erfolgreichen Nur-Lese-Test von NCC 0.2.0 auf.
-Optionaler, einmaliger, abgesicherter Direkt-Standby-Test für die Backup-HDD ergänzt die passive I/O-Diagnose. Standardmäßig deaktiviert.
-Keine SMB-/FTP-Freigaben, keine produktiven Schreibzugriffe und keine Backups.
+Experimenteller Sicherungsbetrieb für Home Assistant OS (Raspberry Pi 5/ARM64 und AMD64).
+Standardmäßig bleibt die bisherige Nur-Lese-Hardwarediagnose aktiv, ohne Sicherungs-Schreibzugriff.
 
-- Bestätigte EXT4-Nur-Lese-Mounts mit echtem freien Speicherplatz.
-- SMART-Überwachung via USB-SATA: Selbstbewertung, Temperatur, Betriebsstunden, ersetzte,
-  schwebende und nicht korrigierbare Sektoren.
-- Separate Abfrage des ATA-Energiezustands je Rolle (24 h Standard), geplante Abfragezeiten, Protokollierung aktiver Zugriffe.
-- Passive Block-I/O- und optionale SCSI-Kernel-Zähler für beide HDDs alle 5 min; keine zusätzlichen ATA-Abfragen.
-- Korrigierter Startzeitpunkt der SMART-Abfrage, Admin-Anzeige der udev-ATA-Metadaten
-  und Hinweis auf wiederholte SCSI-Anforderungen außerhalb eigener Befehlsfenster.
-- Optionaler, zunächst deaktivierter ATA-Standby-Timer (30 Minuten Standard).
-- Einmaltest nur mit expliziter Testnummer, aktueller SMART-Gesundheit und ruhigem I/O-Fenster; nach Versuch konfigurierbar 1–24 h ohne Backup-ATA-Abfrage (Standard 12 h).
-- Root-geschützte Messdaten und getrennte Hardwareprozesse; HTTP weiterhin ohne Capabilities.
-- Keine automatische Reparatur, keine Formatierung, keine SMART-Selbsttests.
+- Zwei identifizierte USB-EXT4-HDDs, private Mounts, Speicherplatz, SMART und Standby.
+- Optionaler, standardmäßig deaktivierter lokaler Rsync-Sicherungstest. Quelle bleibt **immer** read-only;
+  ausschließlich die bestätigte Backup-HDD wird für den Lauf vorübergehend RW eingebunden.
+- Neuer vollständiger Sicherungsstand pro erfolgreichem Lauf; unveränderte Dateien können per Hardlink
+  wiederverwendet werden. Frühere Stände bleiben erhalten; keine automatische Löschung.
+- SHA-256-Vergleich des gesamten Datei-/Verzeichnisbestands, synchronisierte Veröffentlichung.
+- Einzelne manuelle Aufträge über neue Sicherungsnummer, optionaler Stundenplan.
+- Benutzerstatus bleibt nur lesbar; kein SMB/FTP, keine echte produktive Freigabe.
+- Kein Formatieren, Reparieren, Wiederherstellen, Host-Konfigurieren oder automatischer Festplattentausch.
 
-Vor Installation DOCS.md lesen. 0.3.5 ist ein Hardwaretest, keine Produktivfreigabe.
+Vor Aktivierung unbedingt DOCS.md lesen. 0.4.0 ist ein Testmeilenstein, keine produktive Datensicherungsgarantie.
