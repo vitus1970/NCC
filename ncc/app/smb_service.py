@@ -154,7 +154,9 @@ class Samba:
         conf=self.root/"smb.conf"
         fd=os.open(conf,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,"w") as f:
-            f.write(samba_config(self.root, share,writable, interfaces="127.0.0.1" if self.test else ""))
+            config=samba_config(self.root, share,writable, interfaces="127.0.0.1" if self.test else "")
+            if self.test: config=config.replace("log level = 0","log level = 3")
+            f.write(config)
         try:
             subprocess.run(["/usr/bin/testparm","-s",str(conf)],env=ENV,stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL,check=True,timeout=10)

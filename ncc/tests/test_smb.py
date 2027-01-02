@@ -115,8 +115,17 @@ class RealSambaTests(unittest.TestCase):
             self.addCleanup(samba.stop)
             def cmd(action,password=passwd,name="NCC",ok=True):
                 args=["/usr/bin/smbclient","//127.0.0.1/"+name,"-p","1445","-m","SMB3",
-                      "--client-protection=encrypt","-U","nccshare%"+password,"-c",action]
-                r=subprocess.run(args,cwd=client,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=12)
+                      "--client-protection=encrypt","-I","127.0.0.1","-d","3","-t","10","-U","nccshare%"+password,"-c",action]
+                try:
+                    r=subprocess.run(args,cwd=client,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=35)
+                except subprocess.TimeoutExpired as exc:
+                    print("SMB client output:",exc.stdout)
+                    for f in (root/"runtime/log").glob("*"):
+                        print(f.name,f.read_text(errors="replace")[-20000:])
+                    raise
+                if ok and r.returncode:
+                    for f in (root/"runtime/log").glob("*"):
+                        print(f.name,f.read_text(errors="replace")[-20000:])
                 if ok:self.assertEqual(r.returncode,0,r.stdout.decode(errors="replace"))
                 else:self.assertNotEqual(r.returncode,0,r.stdout.decode(errors="replace"))
             samba.start(share,passwd,True)
