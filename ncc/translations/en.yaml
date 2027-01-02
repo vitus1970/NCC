@@ -50,5 +50,17 @@ configuration:
   backup_standby_test_id:
     name: "Backup HDD: one-shot standby test ID"
     description: "0 = off; 1–9999 = one attempt per unused ID. Requires 30 min quiet block I/O and healthy SMART, followed by the configured quiet window without ATA queries."
+  backup_enabled:
+    name: Enable backup test mode
+    description: Only the backup HDD is writable during a job. No client file shares.
+  backup_request_id:
+    name: Manual backup request number
+    description: 0 = off; a new number 1–9999 runs once after NCC restart.
+  backup_interval_hours:
+    name: Automatic backup interval (hours)
+    description: 0 = off; 24–720 hours between attempts. First attempt due on activation. Wakes disks.
+  backup_allow_critical_source:
+    name: Allow critical source for manual rescue test
+    description: Manual only. Backup SMART must always be healthy.
 network:
   8098/tcp: Optional local user status page

@@ -9,12 +9,14 @@ from typing import Callable
 import logging
 from inventory import Inventory, Match, scan, match_pair, normalize_uuid
 from safety import Drive, Gate, Observation, Space, Mode
-from mount_state import read_state, checked_capacity
+from mount_state import read_state, checked_capacity, fresh
 from smart_state import read_smart, checked_smart
 from smart import timer_code
 from standby_test import valid_id
+from backup_state import read_backup
+from backup_job import LABELS, ACTIVE
 
-VERSION = "0.3.5"
+VERSION = "0.4.0"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -47,6 +49,10 @@ class Config:
     standby_timer_enabled: bool = False
     standby_minutes: int = 30
     backup_standby_test_id: int = 0
+    backup_enabled: bool = False
+    backup_request_id: int = 0
+    backup_interval_hours: int = 0
+    backup_allow_critical_source: bool = False
 
     def power_interval(self, role: str) -> int:
         return self.source_power_interval_minutes if role == "source" else self.backup_power_interval_minutes
@@ -91,10 +97,21 @@ class Config:
             timer_code(standby_minutes)
         except ValueError as err:
             return cls(error=str(err))
+        backup_mode = data.get("backup_enabled", False)
+        request_id = data.get("backup_request_id", 0)
+        interval = data.get("backup_interval_hours", 0)
+        allow_critical = data.get("backup_allow_critical_source", False)
+        if (type(backup_mode) is not bool or not valid_id(request_id)
+                or type(interval) is not int or (interval != 0 and not 24 <= interval <= 720)
+                or type(allow_critical) is not bool):
+            return cls(error="Sicherungskonfiguration ungültig.")
+        if backup_mode and (not mount_enabled or not smart_enabled or test_id
+                or (allow_critical and interval)):
+            return cls(error="Sicherung erfordert Mount und SMART, keinen Standby-Einmaltest; kritische Quelle nur manuell.")
         return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
                    source_device.strip(), backup_device.strip(), capacity_hours,
                    smart_enabled, smart_hours, source_power, backup_power, passive_minutes, hold_hours,
-                   standby_enabled, standby_minutes, test_id)
+                   standby_enabled, standby_minutes, test_id, backup_mode, request_id, interval, allow_critical)
 
 
 @dataclass(frozen=True)
@@ -120,11 +137,13 @@ class Monitor:
     """Snapshot cache: browser requests never trigger physical-drive commands."""
     def __init__(self, config: Config, scanner: Callable[[], Inventory] = scan,
                  mount_reader: Callable[[], dict] = read_state,
-                 smart_reader: Callable[[], dict] = read_smart):
+                 smart_reader: Callable[[], dict] = read_smart,
+                 backup_reader: Callable[[], dict] = read_backup):
         self.config = config
         self.scanner = scanner
         self.mount_reader = mount_reader
         self.smart_reader = smart_reader
+        self.backup_reader = backup_reader
         self._result_lock = Lock()
         self._scan_lock = Lock()
         self._stop = Event()
@@ -177,7 +196,7 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.3.5, even when both private mounts are confirmed.
+        # No client file services in 0.4.0, even during backup.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
@@ -188,7 +207,8 @@ class Monitor:
             "starting": "Einbindung wird geprüft.",
             "error": "Festplatteneinbindung nicht bestätigt. Keine Dateifreigaben.",
             "unknown": "Einbindungszustand nicht bestätigt.",
-            "stopped": "Einbindungsprozess beendet."
+            "stopped": "Einbindungsprozess beendet.",
+            "backup_running": "Sicherung aktiv. Quelle bleibt schreibgeschützt. Keine Dateifreigaben."
         }.get(mount_status, "Einbindungszustand nicht bestätigt.")
         roles = []
         for role, m in (("source", a), ("backup", b)):
@@ -203,10 +223,24 @@ class Monitor:
                 **smart_roles.get(role, {}),
                 **({"partition": m.partition.admin() if m.partition else None} if admin else {})
             })
+        backup = self.backup_reader() if self.config.backup_enabled and not self.config.error else {"state":"disabled"}
+        if not isinstance(backup,dict):
+            backup={}
+        if backup.get("pair") not in (None,[self.config.source_uuid,self.config.backup_uuid]):
+            backup={}
+        phase=backup.get("state","unknown")
+        last=backup.get("last_success")
+        last_at=last.get("at") if isinstance(last,dict) else None
+        progress=backup.get("progress")
+        progress=progress if isinstance(progress,dict) else {}
+        if phase in ACTIVE and not fresh(backup.get("heartbeat_mono"), monotonic(), 180):
+            phase="unknown"
+        if phase=="success" and mount_status!="mounted":
+            phase="unknown"
         result_dict = {
             "version": VERSION, "demo": False, "scenario": None,
-            "mode": "mount_test" if mount_status == "mounted" else "diagnostic",
-            "headline": "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
+            "mode": "backup_test" if self.config.backup_enabled else "mount_test" if mount_status == "mounted" else "diagnostic",
+            "headline": "Sicherungstest" if self.config.backup_enabled else "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
             "message": public_mount_text,
             "mount_state": mount_status, "capacity_interval_hours": self.config.capacity_interval_hours,
             "smart_state": smart_state, "smart_interval_hours": self.config.smart_interval_hours,
@@ -216,7 +250,10 @@ class Monitor:
             "backup_standby_hold_hours": self.config.backup_standby_hold_hours,
             "standby_minutes": self.config.standby_minutes, "standby_timer_enabled": self.config.standby_timer_enabled,
             "reads": False, "writes": False,
-            "backup_status": "Noch nicht implementiert", "last_backup": None,
+            "backup_status": ("Rettungstest erfolgreich geprüft" if phase=="success" and backup.get("rescue") else LABELS.get(phase,"Sicherungszustand nicht bestätigt")), "last_backup": last_at,
+            "backup_phase":phase,
+            "backup_progress":{k:v for k,v in progress.items() if k in ("files","bytes","percent","verified_files","verified_bytes","transferred_bytes") and type(v) is int and v>=0},
+            "backup_next_at":backup.get("next_at"),
             "roles": roles, "scan_at": result.iso_at or None, "stale": stale,
             "scan_interval_minutes": self.config.scan_interval_minutes,
         }
@@ -243,6 +280,11 @@ class Monitor:
                 "mount_checked_at": record.get("checked_at") if isinstance(record, dict) else None,
                 "mount_diagnostics": record,
                 "smart_diagnostics": smart_record,
+                "backup_diagnostics": backup,
+                "backup_enabled":self.config.backup_enabled,
+                "backup_request_id":self.config.backup_request_id,
+                "backup_interval_hours":self.config.backup_interval_hours,
+                "backup_allow_critical_source":self.config.backup_allow_critical_source,
                 "selected_devices": {"source": self.config.source_device, "backup": self.config.backup_device},
             })
         return result_dict
@@ -320,7 +362,7 @@ def demo_view(scenario: str, admin: bool = False) -> dict:
     if scenario == "mount":
         data.update(mode="mount_test", headline="Nur-Lese-Einbindung",
                     message="Beide HDDs schreibgeschützt eingebunden. Keine Dateifreigaben.",
-                    reads=False, writes=False, backup_status="Noch nicht implementiert",
+                    reads=False, writes=False, backup_status="Sicherungstest deaktiviert (simuliert)",
                     last_backup=None, mount_state="mounted", capacity_interval_hours=24)
         for role, total, free, used in zip(data["roles"],
                 (491_000_000_000,1_964_000_000_000),

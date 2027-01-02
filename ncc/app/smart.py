@@ -31,7 +31,10 @@ def timer_code(minutes):
 
 def argv(operation, fd, minutes=None):
     cmd = [SMARTCTL, "--json=o", "-d", "sat", "-n", f"standby,{SKIP},{UNSUPPORTED}"]
-    if operation == "full":
+    if operation == "backup_full":
+        # Only an explicitly authorized backup may wake a disk.
+        cmd = [SMARTCTL, "--json=o", "-d", "sat", "-n", "never"]
+    if operation in ("full", "backup_full"):
         cmd += ["-H", "-A", "-i"]
     elif operation == "timer":
         cmd += ["-i", "-s", f"standby,{timer_code(minutes)}"]
@@ -126,12 +129,12 @@ def parse(data, rc, operation):
         power = "unknown"
     if rc & 7:
         # Even with partial errors, a positive failure indication must not be hidden.
-        if operation == "full" and (rc & 24 or as_dict(data.get("smart_status")).get("passed") is False):
+        if operation in ("full", "backup_full") and (rc & 24 or as_dict(data.get("smart_status")).get("passed") is False):
             return Reading(power, "critical", detail="SMART meldet einen Fehler; Abfrage unvollständig.")
         if rc & 1:
             return Reading("unknown", detail=f"smartctl Aufruf-/Initialisierungsfehler (Exit {rc})."+diagnostic)
         return Reading(power, detail=f"SMART-Befehl fehlgeschlagen oder unvollständig (Exit {rc})."+diagnostic)
-    if power != "active_idle":
+    if power != "active_idle" and operation != "backup_full":
         return Reading(power, detail="Aktiver Energiezustand nicht eindeutig bestätigt."+diagnostic)
     if operation == "power":
         return Reading(power, detail="Energiezustand gemessen.")
@@ -183,11 +186,12 @@ class Runner:
         if not m or tuple(map(int,m.groups())) < (7,3):
             raise RuntimeError("smartctl ab Version 7.3 erforderlich (sicherer Power-Mode-Abbruch).")
         return m.group(0).decode()
-    def preflight(self, minutes, timer_enabled, test_enabled=False):
+    def preflight(self, minutes, timer_enabled, test_enabled=False, backup_enabled=False):
         """Check the syntax of the actual templates on the installed binary.
         All commands terminate at --help and contain NO device argument.
         """
         operations = ["power", "full"]
+        if backup_enabled: operations.append("backup_full")
         if timer_enabled: operations.append("timer")
         if test_enabled: operations.append("standby_now")
         for op in operations:

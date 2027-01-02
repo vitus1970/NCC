@@ -1,4 +1,4 @@
-"""Read-only mount primitives. No shell, repair, formatting, writable mounts or sharing."""
+"""Private mount primitives; only the explicitly authorized backup role can be writable."""
 from __future__ import annotations
 
 import ctypes
@@ -103,14 +103,17 @@ def parse_mountinfo(text: str) -> list[MountInfo]:
 
 
 def verify_mount(entries: list[MountInfo], target: Path, binding: Binding,
-                 expected_id: int | None = None) -> MountInfo:
+                 expected_id: int | None = None, *, writable=False) -> MountInfo:
     found = [m for m in entries if m.target == str(target)]
     if len(found) != 1:
         raise MountError("Mount fehlt oder Mountpunkt ist mehrfach belegt.")
     m = found[0]
+    wanted, forbidden = ("rw", "ro") if writable else ("ro", "rw")
+    if writable and target != MOUNT_ROOT / "backup":
+        raise MountError("Schreib-Mount nur am privaten Backup-Ziel erlaubt.")
     if (m.major_minor != binding.major_minor or m.filesystem != "ext4"
-            or m.root != "/" or not REQUIRED_FLAGS <= m.options
-            or "ro" not in m.super_options or "rw" in m.options or "rw" in m.super_options
+            or m.root != "/" or not (REQUIRED_FLAGS - {"ro"} | {wanted}) <= m.options
+            or wanted not in m.super_options or forbidden in m.options or forbidden in m.super_options
             or m.shared or (expected_id is not None and m.mount_id != expected_id)):
         raise MountError("Mount-Identität, Dateisystem oder Nur-Lese-Mountoptionen stimmen nicht.")
     return m
@@ -133,10 +136,11 @@ class Mounted:
     binding: Binding
     target: Path
     mount_id: int
+    writable: bool = False
 
 
 class LinuxBackend:
-    """Root helper only. All disk operations fixed and read-only; separate namespaces."""
+    """Root helper only. Fixed mounts in separate namespaces; only backup may be RW."""
     def __init__(self):
         self.lib = ctypes.CDLL(None, use_errno=True)
         self.lib.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
@@ -209,9 +213,11 @@ class LinuxBackend:
         finally:
             os.close(fd)
 
-    def mount(self, role: str, binding: Binding, selection: str) -> Mounted:
+    def mount(self, role: str, binding: Binding, selection: str, *, writable=False) -> Mounted:
         if not self.isolated or role not in ("source", "backup"):
             raise MountError("Einbindungsumgebung nicht freigegeben.")
+        if writable and role != "backup":
+            raise MountError("Produktiv-HDD darf niemals schreibbar eingebunden werden.")
         path = self.selected_path(binding, selection)
         target = MOUNT_ROOT / role
         st = target.lstat()
@@ -227,13 +233,14 @@ class LinuxBackend:
             self._fd_identity(fd, binding)
             validate_superblock(os.pread(fd, 1024, 1024), binding.uuid)
             self._checked(self.lib.mount(f"/proc/self/fd/{fd}".encode(), os.fsencode(target),
-                        b"ext4", RO | NOSUID | NODEV | NOEXEC, b"noload"),
-                        f"Nur-Lese-Mount {role}")
+                        b"ext4", (0 if writable else RO) | NOSUID | NODEV | NOEXEC,
+                        b"errors=remount-ro" if writable else b"noload"),
+                        f"Mount {role} ({'rw' if writable else 'ro'})")
             # Record ownership immediately, including if post-verification fails.
             self.pending_targets.append(target)
             self._fd_identity(fd, binding)
-            info = verify_mount(self.entries(), target, binding)
-            mounted = Mounted(role, binding, target, info.mount_id)
+            info = verify_mount(self.entries(), target, binding, writable=writable)
+            mounted = Mounted(role, binding, target, info.mount_id, writable)
             self.owned.append(mounted)
             self.pending_targets.remove(target)
             return mounted
@@ -243,7 +250,7 @@ class LinuxBackend:
     def verify(self, mounted: Mounted, binding: Binding):
         if mounted.binding != binding:
             raise MountError("Laufwerksidentität hat sich geändert.")
-        return verify_mount(self.entries(), mounted.target, binding, mounted.mount_id)
+        return verify_mount(self.entries(), mounted.target, binding, mounted.mount_id, writable=mounted.writable)
 
     def measure(self, mounted: Mounted) -> dict:
         self.verify(mounted, mounted.binding)
@@ -259,6 +266,15 @@ class LinuxBackend:
             return values
         finally:
             os.close(fd)
+
+    def unmount(self, mounted: Mounted):
+        if mounted not in self.owned:
+            raise MountError("Kein eigener Mount.")
+        self.verify(mounted, mounted.binding)
+        self._checked(self.lib.umount2(os.fsencode(mounted.target), 0), "Aushängen " + mounted.role)
+        self.owned.remove(mounted)
+        if any(m.target == str(mounted.target) for m in self.entries()):
+            raise MountError("Mountziel nach Aushängen weiterhin belegt.")
 
     def close(self) -> list[str]:
         # Only unmount our own private targets; never a host or foreign mount.

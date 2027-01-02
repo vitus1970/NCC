@@ -1,3 +1,14 @@
+## 0.4.0 – Sicherungstest
+- Opt-in Rsync-Snapshots mit Hardlink-Wiederverwendung, SHA-256-Vergleich, syncfs,
+  privater temporärer Backup-RW-Einbindung und unveränderter RO-Quelle.
+- Manuelle persistente Einmalaufträge, optionaler Stundenplan, Anzeige von Phasen,
+  Fortschritt, Prüfdateien und letzter erfolgreicher Sicherung.
+- Frische SMART-Prüfung beim Lauf; ausschließlich bewusst manueller Rettungstest
+  einer kritischen Quelle möglich. Kein Schreibzugriff bei ungesundem Backup.
+- Keine automatische Löschung, keine Wiederherstellung, keine SMB-/FTP-Freigaben.
+- ATA- und Sicherungszugriffe serialisiert; bestehende passive Diagnose bleibt.
+- Neue Optionen standardmäßig deaktiviert.
+
 # 0.3.5 – 01.01.2027
 - Korrigierter monotonic-Zeitvergleich: erste reguläre SMART-Abfrage nach
   bestätigtem Mount sofort fällig, auch bei fortschreitender Subsekunden-Uhr.

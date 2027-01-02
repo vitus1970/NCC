@@ -243,7 +243,7 @@ def render(state: dict, admin: bool) -> bytes:
     mode = state["mode"]
     tone = "ok" if mode == "read_write" else "bad" if mode == "offline" else "warn"
     badge = {"read_write": "Online", "read_only": "Schreibgeschützt", "offline": "Gesperrt",
-             "recovering": "Wiederherstellung", "diagnostic": "Diagnosemodus", "mount_test": "Nur-Lese-Test"}.get(mode, "Unbekannt")
+             "recovering": "Wiederherstellung", "diagnostic": "Diagnosemodus", "mount_test": "Nur-Lese-Test", "backup_test": "Sicherungstest"}.get(mode, "Unbekannt")
     subtitle = "Administration · Diagnose" if admin else "Benutzerstatus"
     if state["demo"]:
         scenarios = "".join(f'<a class="button {"active" if key==state["scenario"] else ""}" href="?scenario={key}">{e(label)}</a>'
@@ -256,6 +256,25 @@ def render(state: dict, admin: bool) -> bytes:
     access = (kv("Lesezugriff",flag(state["reads"]),True)+kv("Schreibzugriff",flag(state["writes"]),True)+
               kv("Datensicherung",state["backup_status"])+kv("Letzte erfolgreiche Sicherung",
                   timestamp(state["last_backup"]) if state["last_backup"] else "Keine"))
+    if not state["demo"]:
+        progress=state.get("backup_progress",{})
+        if "percent" in progress:
+            access+=kv("Rsync-Fortschritt",str(progress["percent"])+" %")
+        if "files" in progress:
+            access+=kv("Dateien im Bestand",str(progress["files"]))+kv("Datenumfang",capacity(progress.get("bytes")))
+        if "verified_files" in progress:
+            access+=kv("SHA-256-geprüfte Dateien",str(progress["verified_files"]))
+        if state.get("backup_next_at"):
+            access+=kv("Nächster geplanter Versuch",timestamp(state["backup_next_at"]))
+        if admin and state.get("backup_enabled"):
+            bd=state.get("backup_diagnostics",{})
+            access+=kv("Manuelle Sicherungsnummer",state.get("backup_request_id",0))
+            access+=kv("Zeitintervall",str(state.get("backup_interval_hours",0))+" h (0 = aus)")
+            if bd.get("message"):
+                access+=kv("Sicherungsdiagnose",bd["message"])
+            if state.get("backup_allow_critical_source"):
+                access+='<p class="warn">Nur manueller Rettungstest einer kritischen Quelle. Keine Produktivfreigabe.</p>'
+            access+='<p class="muted">Manueller Start: neue Sicherungsnummer in der HA-App-Konfiguration speichern und NCC neu starten. Alte Sicherungsstände werden nie automatisch gelöscht.</p>'
     admin_content = ""
     if admin:
         inv = state.get("inventory", [])
@@ -337,6 +356,7 @@ def status_text(state: dict) -> bytes:
              state["headline"], state["message"], "", "Lesezugriff: " + ("erlaubt" if state["reads"] else "gesperrt"),
              "Schreibzugriff: " + ("erlaubt" if state["writes"] else "gesperrt"),
              "Stand (UTC): " + str(state["scan_at"] or "unbekannt")]
+    lines += ["Datensicherung: "+state["backup_status"],"Letzte erfolgreiche Sicherung: "+str(state.get("last_backup") or "Keine")]
     for role in state["roles"]:
         lines += [f'{role["name"]}: {role["message"]}', f'  Freier Speicher: {capacity(role["free_bytes"])}', f'  Messzeit: {timestamp(role["measured_at"])}', f'  SMART: {role["smart"]}', f'  SMART-Messzeit: {timestamp(role.get("smart_at"))}', f'  Energiezustand: {role["power"]}', f'  Letzte Energiezustandsprüfung: {timestamp(role.get("power_at"))}']
         if "standby_observation" in role:

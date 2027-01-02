@@ -69,7 +69,7 @@ def checked_capacity(record, config, matches, now: float) -> tuple[str, str, dic
         return "unknown", "Keine bestätigte Einbindungsdiagnose.", {}
     state = record.get("state")
     message = str(record.get("message", ""))[:1000]
-    if state in ("starting", "error", "stopped", "disabled"):
+    if state in ("starting", "error", "stopped", "disabled", "backup_running"):
         return state, message, {}
     if state != "mounted" or not fresh(record.get("heartbeat_mono"), now,
                                        config.scan_interval_minutes * 60 + 120):

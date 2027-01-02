@@ -14,6 +14,7 @@ from smart import Runner
 from smart_state import write_smart
 from block_io import Tracker, read_counters, observation
 from standby_test import Claims, QUIET_SECONDS, SMART_MAX_AGE
+from backup_state import hardware_lock
 from scsi_io import Tracker as ScsiTracker, read_counters as read_scsi, delta as scsi_delta
 
 CAP_SYS_RAWIO=17
@@ -402,11 +403,23 @@ def main():
             stop.wait(1)
         if stop.is_set():
             return 0
-        worker.start()
-        worker.tick()
         tick=cfg.passive_io_interval_minutes*60
-        while not stop.wait(tick):
+        if cfg.backup_enabled:
+            # One hardware command stream; never race a backup mount transition.
+            started=False
+            while not stop.is_set():
+                with hardware_lock() as locked:
+                    if locked:
+                        if not started:
+                            worker.start()
+                            started=True
+                        worker.tick()
+                stop.wait(tick if locked else 5)
+        else:
+            worker.start()
             worker.tick()
+            while not stop.wait(tick):
+                worker.tick()
         worker.record("stopped","SMART-Überwachung beendet.")
         return 0
     except (OSError,RuntimeError,ValueError) as err:

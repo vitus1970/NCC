@@ -15,12 +15,17 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   signal,
   network inet stream,
   network inet6 stream,
+  network unix stream,
 
   /usr/local/bin/python3* rix,
   /usr/sbin/smartctl rix,
+  /usr/bin/rsync rix,
   /usr/share/smartmontools/** r,
   /var/lib/smartmontools/** r,
   /etc/smartmontools/** r,
+  /etc/passwd r,
+  /etc/group r,
+  /etc/nsswitch.conf r,
   /usr/local/lib/** mr,
   /lib/** mr,
   /usr/lib/** mr,
@@ -30,11 +35,17 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   # Exclusive and durable one-shot claims; only the root hardware worker can
   # create them (0600). Never on a mounted HDD.
   /data/ r,
+  owner /data/ncc-backup/ rw,
+  owner /data/ncc-backup/** rwk,
   owner /data/ncc-standby-test-[0-9][0-9][0-9][0-9].lock rw,
   /run/ncc/ rw,
   /run/ncc/** rwk,
   /run/ncc-mounts/ rw,
   /run/ncc-mounts/{source,backup}/ rw,
+  /run/ncc-mounts/source/** r,
+  /run/ncc-mounts/backup/** r,
+  /run/ncc-mounts/backup/NCC_Backup/ rw,
+  /run/ncc-mounts/backup/NCC_Backup/** rwkl,
   /run/udev/** r,
   /sys/** r,
   /proc/** r,
@@ -43,8 +54,8 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   /dev/urandom r,
   /dev/random r,
 
-  # No raw device writes; the only supported mounts are two read-only EXT4
-  # targets. The worker passes noload as filesystem-specific mount data.
+  # No raw device writes. Source is always RO. Only backup may mount RW.
+  # The worker requires a clean superblock before every mount.
   deny /dev/sd* w,
   deny /dev/disk/** w,
   deny /dev/nvme* w,
@@ -53,5 +64,6 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   deny /proc/sys/** w,
   mount options=(rprivate) -> /,
   mount fstype=ext4 options=(ro,nosuid,nodev,noexec) -> /run/ncc-mounts/{source,backup}/,
+  mount fstype=ext4 options=(rw,nosuid,nodev,noexec) -> /run/ncc-mounts/backup/,
   umount /run/ncc-mounts/{source,backup}/,
 }

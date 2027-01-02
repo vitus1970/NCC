@@ -1,14 +1,8 @@
-NCC – NAS Control Center 0.3.5
-==============================
-Bevorzugt: Update im Home-Assistant-App-/Add-on-Store über das bestehende
-Repository https://github.com/vitus1970/NCC. Schutzmodus an lassen.
-UUIDs, Gerätepfade und übrige Optionen kontrollieren. Kein Formatieren,
-keine Schreibfreigabe. Die Zeitsteuerung für SMART beim ersten Start wurde
-korrigiert. Normale Power-Intervalle 1440 min je HDD, SMART 24 h, passive
-Diagnose 5 min, Backup-Test-Ruhephase 12 h (Standardwerte).
-Für den regulären Standby-Test Testnummer zunächst auf 0 lassen.
-Optionaler Timer 30 min, nur bei aktivem und unauffälligem Laufwerk.
-Die Admin-Ansicht zeigt udev-ATA-Metadaten und mögliche Fremdzugriffe;
-NCC ändert keine Host-Konfiguration. Der Start/Mount kann HDDs aufwecken.
-Nach dem Update Protokoll und Diagnose privat prüfen. Weitere Details,
-Einmaltest und Rückfallweg: ncc/DOCS.md.
+NCC – NAS Control Center 0.4.0
+Installation/Update über das bestehende GitHub-Repository
+https://github.com/vitus1970/NCC
+
+Neue Sicherungsfunktion ist standardmäßig AUS. Schutzmodus eingeschaltet lassen.
+Produktiv-HDD bleibt RO; nur die Backup-HDD darf während eines expliziten Tests schreiben.
+Vor Aktivierung ncc/DOCS.md lesen. Keine wichtigen Daten auf die alte kritische 500-GB-HDD.
+Keine SMB-/FTP-Freigaben. Keine automatische Löschung oder Wiederherstellung.

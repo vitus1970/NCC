@@ -164,3 +164,19 @@ Die udev-Eigenschaften des physischen Laufwerks werden nur passiv gelesen;
 ID_ATA=0 ändert weder Sicherheitsentscheidung noch smartctl-SAT-Modus.
 Keine Schreibregeln, Host-D-Bus-Aufrufe, Tracefs-Nutzung oder zusätzliche
 Capabilities in NCC. Nur Administratoren sehen die Diagnose.
+
+## 0.4.0 – Sicherungs-Testarchitektur und spätere Laufwerksmigration
+
+Der isolierte Mount-Worker führt den Sicherungsauftrag aus. Nur der explizit
+zugeordnete Backup-Mount darf während eines Auftrags RW werden. Alle Hardware-
+Kommandos werden exklusiv gegen den SMART-Worker serialisiert. Der Scheduler
+persistiert den Auftragsanspruch vor Hardwarezugriff, fehlgeschlagene oder
+unterbrochene Nummern werden nicht automatisch wiederholt. Der Webprozess liest
+ausschließlich atomare Cache-Daten; keine Pfade, Befehle oder Jobs per HTTP.
+
+Dateibaum-Generationen werden nach Quell-UUID getrennt, auf derselben Backup-HDD
+atomar veröffentlicht und per SHA-256 verglichen. Ein Wechsel des UUID-Paars startet
+eine neue Sicherungshistorie, ohne Daten alter UUIDs zu entfernen. Keine automatische
+Formatierung oder Restore. Der spätere Festplattenmanager muss die aktive Bindung
+explizit wechseln, eine verifizierte Migration ausführen und die Host-udev-Regel
+separat sicher aktualisieren. Diese Schnittstelle ist in 0.4.0 noch nicht vorhanden.
