@@ -54,8 +54,9 @@ jobs:
           set -euo pipefail
           sudo apparmor_parser -r -T ncc/apparmor.txt
           name=ncc-profile-ci
-          trap 'sudo dmesg | grep -E "apparmor=.*(ncc|smbd)" | tail -60 || true; docker logs "$name" || true; docker rm -f "$name" || true; sudo apparmor_parser -R ncc/apparmor.txt || true' EXIT
-          docker run -d --name "$name" --network none --cap-drop=ALL \
+          docker network create --internal ncc-profile-net
+          trap 'sudo dmesg | grep -E "apparmor=.*(ncc|smbd)" | tail -60 || true; docker logs "$name" || true; docker rm -f "$name" || true; docker network rm ncc-profile-net || true; sudo apparmor_parser -R ncc/apparmor.txt || true' EXIT
+          docker run -d --name "$name" --network ncc-profile-net --cap-drop=ALL \
             --cap-add=SYS_ADMIN --cap-add=SYS_RAWIO --cap-add=SETPCAP --cap-add=CHOWN \
             --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=KILL --cap-add=SETUID --cap-add=SETGID \
             --security-opt apparmor=ncc \

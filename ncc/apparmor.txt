@@ -65,6 +65,7 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   /run/ncc-mounts/backup/NCC_Backup/** rwkl,
   /run/udev/** r,
   /sys/** r,
+  /proc/ r,
   /proc/** r,
   # The kernel exposes the opened nsfs handle as its root under attach_disconnected.
   / r,
