@@ -3,32 +3,37 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import logging
 from time import monotonic, time
-from backup import BackupError, make_snapshot, MAX_RUN, RESERVE
+from backup import BackupError, make_snapshot, MAX_RUN
 import os
 from backup_state import JobStore, hardware_lock, publish_backup
 from mount_state import iso_now
 from fixture import fixture_run
+from restore import restore_fixture, confirmed_names
+from backup_policy import check_health, require_ro_pair, require_capacity, fault_probe
 from smart import Runner
 
-ACTIVE = {"checking", "scanning", "copying", "verifying", "committing", "closing"}
+ACTIVE = {"checking", "scanning", "copying", "verifying", "committing", "closing", "restoring", "restore_verifying", "policy_testing"}
 LABELS = {
     "disabled":"Sicherungstest deaktiviert", "idle":"Bereit – keine Sicherung angefordert",
     "checking":"Laufwerke und SMART werden geprüft", "scanning":"Dateibestand wird ermittelt",
     "copying":"Sicherung wird übertragen", "verifying":"SHA-256-Integritätsprüfung läuft",
     "committing":"Sicherungsstand wird gespeichert", "closing":"Backup-HDD wird schreibgeschützt",
+    "restoring":"Testdateien werden wiederhergestellt", "restore_verifying":"Wiederhergestellte Inhalte werden geprüft",
+    "policy_testing":"Sperrlogik wird geprüft (Simulation)",
     "success":"Sicherung erfolgreich geprüft", "failed":"Sicherung fehlgeschlagen – keine Freigabe",
     "blocked":"Sicherung gesperrt – Laufwerke prüfen", "interrupted":"Sicherung unterbrochen",
 }
 
 class Controller:
     def __init__(self, worker, stop, store=None, publish=publish_backup, runner=None,
-                 snapshot=make_snapshot, clock=time, inbox=None, fixture=fixture_run):
+                 snapshot=make_snapshot, clock=time, inbox=None, fixture=fixture_run, restore=restore_fixture, probe=fault_probe, activity=None):
         self.worker, self.cfg, self.stop = worker, worker.config, stop
         self.store = store if store is not None else JobStore()
         self.publish = publish
         self.runner = runner if runner is not None else Runner()
         self.snapshot = snapshot
         self.inbox, self.fixture = inbox, fixture
+        self.restore, self.probe, self.activity = restore, probe, activity
         self.clock = clock
         self.pair = [self.cfg.source_uuid, self.cfg.backup_uuid]
         self.data = self.store.read()
@@ -86,8 +91,7 @@ class Controller:
             mounted=self.worker.mounted.get("backup")
             if mounted and mounted.writable:
                 fs=os.statvfs(mounted.target)
-                if fs.f_bavail*(fs.f_frsize or fs.f_bsize)<RESERVE:
-                    raise BackupError("Backup-Festplatte hat zu wenig freien Speicher.")
+                require_capacity(fs.f_bavail*(fs.f_frsize or fs.f_bsize))
             self.last_guard=now
             self.emit()
 
@@ -103,16 +107,8 @@ class Controller:
             result[role]={"level":r.level,"values":r.values,"at":iso_now()}
             self.data["health"]=result
             self.emit(force=True)
-            okay=r.level=="ok"
-            # Narrow explicit rescue exception: only manual reads from a known
-            # critical source with complete sector data. Never for the backup.
-            rescue=(role=="source" and manual and self.cfg.backup_allow_critical_source
-                    and r.level=="critical" and isinstance(r.values,dict)
-                    and all(type(r.values.get(k)) is int for k in ("reallocated","pending","uncorrectable")))
-            if rescue:
+            if check_health(role,r.level,r.values,manual and self.cfg.backup_allow_critical_source):
                 self.data["rescue"]=True
-            if not (okay or rescue):
-                raise BackupError("SMART nicht freigegeben: "+role)
 
     def poll(self):
         self.emit()
@@ -138,9 +134,9 @@ class Controller:
     def run(self, kind):
         if self.worker.failed or self.stop.is_set():
             return
-        if kind not in ("manual","scheduled","web","fixture"):
+        if kind not in ("manual","scheduled","web","fixture","restore","policy_test"):
             raise ValueError("Unbekannter Sicherungsauftrag.")
-        if kind in ("web","fixture") and not self.cfg.backup_web_password:
+        if kind in ("web","fixture","restore","policy_test") and not self.cfg.backup_web_password:
             raise ValueError("Webaufträge deaktiviert.")
         if kind=="manual" and not self.store.claim(self.cfg.backup_request_id):
             return
@@ -149,10 +145,13 @@ class Controller:
         self.last_guard=-2
         last=self.data.get("last_success")
         last_fixture=self.data.get("last_fixture_success")
-        attempt=self.data.get("attempt_epoch") if kind=="fixture" else self.clock()
+        last_restore=self.data.get("last_restore_success")
+        last_policy=self.data.get("last_policy_success")
+        attempt=self.data.get("attempt_epoch") if kind in ("fixture","restore","policy_test") else self.clock()
         self.data={"pair":self.pair,"state":"checking","message":"","kind":kind,
                    "attempt_epoch":attempt,"started_at":iso_now(),"last_success":last,
-                   "last_fixture_success":last_fixture,"progress":{}}
+                   "last_fixture_success":last_fixture,"last_restore_success":last_restore,
+                   "last_policy_success":last_policy,"progress":{}}
         self.store.save(self.data)
         self.emit(force=True)
         logging.info("Sicherung gestartet (%s).",kind)
@@ -160,26 +159,50 @@ class Controller:
         error=None
         phase="blocked"
         switched=False
+        activity_started=False
         try:
-            self.health(manual)
-            self.guard()
-            phase="failed"
-            self.worker.publish("backup_running","Sicherung aktiv; keine Dateifreigaben.")
-            switched=True
-            self.worker.switch_backup(True)
-            self.last_guard=-2
-            self.guard()
-            previous=last.get("snapshot") if isinstance(last,dict) else None
-            if kind=="fixture":
-                success=self.fixture(self.worker.mounted["backup"].target,
-                                     self.cfg.source_uuid,self.guard,self.progress,
-                                     before_commit=lambda:self.health(manual))
+            if kind=="policy_test":
+                self.progress("policy_testing",{})
+                success=self.probe()
             else:
-                success=self.snapshot(self.worker.mounted["source"].target,
-                                      self.worker.mounted["backup"].target,
-                                      self.cfg.source_uuid,previous,self.guard,self.progress,
-                                      before_commit=lambda:self.health(manual))
-            self.guard()
+                # The actual job uses the same policy functions as the isolated
+                # self-test. A partial/RW pair may never begin a backup.
+                require_ro_pair(self.worker.mounted)
+                if kind=="restore":
+                    confirmed_names(last_fixture)
+                if self.activity:
+                    self.activity.begin(kind)
+                    activity_started=True
+                self.health(manual)
+                self.guard()
+                if kind=="restore":
+                    phase="failed"
+                    # No mount transitions and no writes to either HDD.
+                    success=self.restore(self.worker.mounted["backup"].target,
+                                         self.cfg.source_uuid,last_fixture,self.guard,self.progress)
+                    self.health(manual)
+                    self.worker.verify_pair()
+                    require_ro_pair(self.worker.mounted)
+                else:
+                    fs=os.statvfs(self.worker.mounted["backup"].target)
+                    require_capacity(fs.f_bavail*(fs.f_frsize or fs.f_bsize))
+                    phase="failed"
+                    self.worker.publish("backup_running","Sicherung aktiv; keine Dateifreigaben.")
+                    switched=True
+                    self.worker.switch_backup(True)
+                    self.last_guard=-2
+                    self.guard()
+                    previous=last.get("snapshot") if isinstance(last,dict) else None
+                    if kind=="fixture":
+                        success=self.fixture(self.worker.mounted["backup"].target,
+                                             self.cfg.source_uuid,self.guard,self.progress,
+                                             before_commit=lambda:self.health(manual))
+                    else:
+                        success=self.snapshot(self.worker.mounted["source"].target,
+                                              self.worker.mounted["backup"].target,
+                                              self.cfg.source_uuid,previous,self.guard,self.progress,
+                                              before_commit=lambda:self.health(manual))
+                    self.guard()
         except (OSError, RuntimeError, ValueError, RecursionError, TimeoutError) as err:
             error=str(err)[:300]
             logging.warning("Sicherung abgebrochen: %s", error)
@@ -196,12 +219,23 @@ class Controller:
                     error="Rückkehr zur Nur-Lese-Einbindung fehlgeschlagen."
                     phase="failed"
                     self.worker.fail(str(err))
+            if activity_started:
+                try:
+                    self.activity.end()
+                except (OSError,ValueError,RuntimeError) as err:
+                    logging.error("Aktivitätsprotokoll konnte nicht abgeschlossen werden: %s",err)
+                    error="Aktivitätsprotokoll nicht bestätigt."
+                    phase="failed"
             duration=round(max(0,monotonic()-self.started),3)
             self.data["duration_seconds"]=duration
             if success is not None and error is None:
                 result=success | {"at":iso_now(),"rescue":bool(self.data.get("rescue")),"duration_seconds":duration}
-                self.data.update(state="success",message=("Testdateien und beide Generationen geprüft; keine Nutzdatensicherung." if kind=="fixture" else "Dateibestand und SHA-256 geprüft."),progress=success)
-                self.data["last_fixture_success" if kind=="fixture" else "last_success"]=result
+                messages={"fixture":"Testdateien und beide Generationen geprüft; keine Nutzdatensicherung.",
+                          "restore":"Beide Testgenerationen unabhängig wiederhergestellt und Sollinhalte geprüft.",
+                          "policy_test":"Sperrlogik-Selbsttest bestanden (simulierte Fälle, keine Hardwarezugriffe)."}
+                keys={"fixture":"last_fixture_success","restore":"last_restore_success","policy_test":"last_policy_success"}
+                self.data.update(state="success",message=messages.get(kind,"Dateibestand und SHA-256 geprüft."),progress=success)
+                self.data[keys.get(kind,"last_success")]=result
             else:
                 self.data.update(state=phase,message=error or "Sicherung nicht bestätigt.")
             self.data["ended_at"]=iso_now()

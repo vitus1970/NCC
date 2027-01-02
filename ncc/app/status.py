@@ -14,10 +14,12 @@ from smart_state import read_smart, checked_smart
 from smart import timer_code
 from standby_test import valid_id
 from backup_state import read_backup
+from backup_activity import read_activity
 from backup_job import LABELS, ACTIVE
+from replacement import plan as replacement_plan
 from localtime import zone_name
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -240,6 +242,13 @@ class Monitor:
         last=last if isinstance(last,dict) else {}
         fixture_last=backup.get("last_fixture_success")
         fixture_last=fixture_last if isinstance(fixture_last,dict) else {}
+        restore_last=backup.get("last_restore_success")
+        restore_last=restore_last if isinstance(restore_last,dict) else {}
+        policy_last=backup.get("last_policy_success")
+        policy_last=policy_last if isinstance(policy_last,dict) else {}
+        restore_matches=bool(restore_last and fixture_last and
+                             all(restore_last.get(k) and restore_last.get(k)==fixture_last.get(k)
+                                 for k in ("first_snapshot","snapshot")))
         progress=backup.get("progress")
         progress=progress if isinstance(progress,dict) else {}
         if phase in ACTIVE and not fresh(backup.get("heartbeat_mono"), monotonic(), 180):
@@ -250,6 +259,12 @@ class Monitor:
         if backup.get("kind")=="fixture":
             label=("Testdatei-Lauf erfolgreich (keine Nutzdatensicherung)" if phase=="success"
                    else "Testdatei-Lauf: "+label)
+        elif backup.get("kind")=="restore":
+            label=("Wiederherstellungstest erfolgreich (keine Nutzdaten geändert)" if phase=="success"
+                   else "Wiederherstellungstest: "+label)
+        elif backup.get("kind")=="policy_test":
+            label=("Sperrlogik-Selbsttest erfolgreich (Simulation)" if phase=="success"
+                   else "Sperrlogik-Selbsttest: "+label)
         elif phase=="success" and backup.get("rescue"):
             label="Rettungstest erfolgreich geprüft"
         result_dict = {
@@ -268,9 +283,12 @@ class Monitor:
             "backup_status": label, "last_backup": last_at,
             "backup_last_result":{k:last[k] for k in ("files","bytes","verified_files","duration_seconds") if type(last.get(k)) in (int,float) and last[k]>=0},
             "fixture_last_result":{k:fixture_last[k] for k in ("at","files","bytes","verified_files","duration_seconds","unchanged_linked","deleted_retained","changed_retained") if k in fixture_last},
+            "restore_last_result":({k:restore_last[k] for k in ("at","files","bytes","verified_files","duration_seconds","generations","original_contents_verified","independent_copies") if k in restore_last}
+                                   | {"matches_latest_fixture":restore_matches}) if restore_last else {},
+            "policy_last_result":{k:policy_last[k] for k in ("at","checks","passed","duration_seconds","simulated","hardware_touched") if k in policy_last},
             "backup_kind":backup.get("kind"),
             "backup_phase":phase,
-            "backup_progress":{k:v for k,v in progress.items() if k in ("files","bytes","percent","verified_files","verified_bytes","transferred_bytes","fixture_generation") and type(v) is int and v>=0},
+            "backup_progress":{k:v for k,v in progress.items() if k in ("files","bytes","percent","verified_files","verified_bytes","transferred_bytes","fixture_generation","generations","checks","passed") and type(v) is int and v>=0},
             "backup_next_at":backup.get("next_at"),
             "roles": roles, "scan_at": result.iso_at or None, "stale": stale,
             "scan_interval_minutes": self.config.scan_interval_minutes,
@@ -299,11 +317,13 @@ class Monitor:
                 "mount_diagnostics": record,
                 "smart_diagnostics": smart_record,
                 "backup_diagnostics": backup,
+                "backup_activity":read_activity() if self.config.backup_enabled else {},
                 "backup_enabled":self.config.backup_enabled,
                 "backup_request_id":self.config.backup_request_id,
                 "backup_interval_hours":self.config.backup_interval_hours,
                 "backup_allow_critical_source":self.config.backup_allow_critical_source,
                 "backup_web_configured":bool(self.config.backup_web_password),
+                "replacement_plan":replacement_plan(self.config,inv,stale),
                 "selected_devices": {"source": self.config.source_device, "backup": self.config.backup_device},
             })
         return result_dict

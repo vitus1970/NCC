@@ -64,6 +64,6 @@ configuration:
     description: Nur manuell, keine automatische Sicherung. Backup-SMART muss stets gesund sein.
   backup_web_password:
     name: Kennwort für Sicherungsstart
-    description: Optional, 12–128 Zeichen, nur für die zwei manuellen Aufträge in der NCC-Administration. Leer = deaktiviert.
+    description: Optional, 12–128 Zeichen, nur für die vier manuellen Aufträge in der NCC-Administration. Leer = deaktiviert.
 network:
   8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)

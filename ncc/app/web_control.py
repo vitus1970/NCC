@@ -14,7 +14,8 @@ from mount_state import RUN_DIR, read_state, write_state, fresh
 
 CONTROL_PATH=RUN_DIR/"backup-control.json"
 TOKEN_RE=re.compile(r"[a-f0-9]{64}\Z")
-COMMANDS={"backup":b"B","fixture":b"T"}
+COMMANDS={"backup":b"B","fixture":b"T","restore":b"R","policy_test":b"P"}
+JOB_BY_COMMAND={b"B":"web",b"T":"fixture",b"R":"restore",b"P":"policy_test"}
 MAX_FRAME=67
 WEB_GAP=30
 
@@ -97,7 +98,7 @@ class Inbox:
                     continue
                 if frame[:1] not in COMMANDS.values():
                     continue
-                chosen="web" if frame[:1]==b"B" else "fixture"
+                chosen=JOB_BY_COMMAND[frame[:1]]
                 self.cool_until=self.clock()+WEB_GAP
                 self.pause()
         return chosen

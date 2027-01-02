@@ -1,4 +1,4 @@
-"""NCC 0.4.1 daemon. Unprivileged HTTP process; no mount or raw block access."""
+"""NCC 0.4.2 daemon. Unprivileged HTTP process; no mount or raw block access."""
 from __future__ import annotations
 
 import argparse
@@ -166,7 +166,7 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
         def do_POST(self):
             if not self._permitted():
                 return self._send(403, b"Forbidden")
-            if admin and not demo and control and self.path in ("/backup/start","/backup/test"):
+            if admin and not demo and control and self.path in ("/backup/start","/backup/test","/backup/restore","/backup/policy"):
                 return self._backup_post()
             if not admin or demo or self.path != "/refresh":
                 return self._send(405, b"Method not allowed")
@@ -209,7 +209,8 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
                     raise ValueError()
             except (ValueError,UnicodeError,TimeoutError,OSError):
                 return self._send(400,b"Invalid request")
-            code=control.submit("backup" if self.path=="/backup/start" else "fixture",token,password)
+            actions={"/backup/start":"backup","/backup/test":"fixture","/backup/restore":"restore","/backup/policy":"policy_test"}
+            code=control.submit(actions[self.path],token,password)
             if code==202:
                 return self._send(303,extra={"Location":"../?requested=1"})
             messages={403:"Kennwort falsch.",409:"Auftrag nicht verfügbar. Bitte Administration neu laden.",429:"Zu viele Versuche. Bitte eine Minute warten.",503:"Auftragskanal nicht verfügbar."}
@@ -224,7 +225,7 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.4.1")
+    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.4.2")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--haos", action="store_true", help="HAOS hardware diagnostics and opt-in backup test")
     group.add_argument("--demo", action="store_true", help="Fictitious data, localhost only")

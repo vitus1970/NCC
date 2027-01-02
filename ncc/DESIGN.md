@@ -202,3 +202,36 @@ erzeugen, nie auf der Produktiv-HDD. Beide Snapshot-Generationen bleiben erhalte
 
 UTC als persistente Zeitbasis, Anzeige aus validiertem Supervisor-TZ (tzdata);
 monotone Dauer, keine Zeitumstellung des Hosts und keine zusätzlichen Geräteabfragen.
+
+
+## 0.4.2 – Wiederherstellungstest, Sperrlogik und Austauschplanung
+
+Die gleiche kennwortgeschützte Pipe mit Einmal-Token kennt zwei weitere feste
+67-Byte-Frames R (Restore-Test) und P (Policy-Selbsttest). Keine Pfadparameter
+oder beliebigen Befehle. Der Root-Worker hält für alle Aufträge dieselbe
+Hardware-Sperre. Restore erlaubt nur die beiden bestätigten Snapshot-Namen
+des letzten Testlaufs desselben Paares und eine feste, begrenzte Dateimenge
+mit bekannten SHA-256-Sollinhalten. Beide Mounts bleiben RO; Ziel ist allein
+ein neu angelegtes privates Laufzeitverzeichnis ohne dauerhafte Nutzdaten.
+Vorher und nachher bestätigte Identität und SMART beider Laufwerke, keine
+Sicherungshistorie geändert. Beim Sperrtest werden die gemeinsam vom echten
+Controller genutzten reinen Prüfregeln mit synthetischen Daten ausgeführt;
+er beweist keinen physischen Ausfall. Fehlerpfade werden separat im CI getestet.
+Der Controller fordert vor RW-Umschaltung vollständiges gesundes Backup-SMART,
+beide RO-Mounts und die Mindestreserve; Quellen-Rettungsausnahme bleibt eng.
+
+Eigene Hardwareaufträge schreiben im root-eigenen Laufzeitverzeichnis vor
+Beginn und nach Ende begrenzte monotone Zeitfenster (64, mit UTC-Anzeige).
+Der SMART-Worker liest nur Metadaten und bewertet überlappende SCSI-Deltas
+als "backup_overlap", nicht als Verursachernachweis; fehlende oder
+abgeschnittene Historie bleibt "unclassified". Nur neue Requests in
+bestätigten Fenstern außerhalb der NCC-Aufträge zählen als Anhaltspunkt
+für mögliche externe Zugriffe. Keine SCSI-Zähler werden zurückgesetzt.
+Keine weiteren Laufwerksbefehle oder kürzeren Pollingintervalle.
+
+Die Administration zeigt passiv aus dem Inventar mögliche nicht zugeordnete
+USB-EXT4-Ganzdatenträger. Ein Kandidat ist keine Freigabe. Ausschließlich
+Rohgrößenvergleich, keine Schreib-/Formatieroperation und kein API-Zugriff
+zur Änderung der Supervisor-Konfiguration. Spätere Migration muss die
+Quell-UUID/Archivlinie und echte Nutzdaten, unabhängige Sicherung, SMART,
+Kapazität, Quarantäne sowie sichere Umschalt- und Rückfallstrategie prüfen.

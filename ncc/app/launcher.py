@@ -16,6 +16,7 @@ from mount_core import MOUNT_ROOT
 from privileges import restrict_caps
 from smart_state import write_smart,read_smart
 from backup_state import publish_backup
+from backup_activity import publish_activity
 
 from localtime import setup_logging, zone_name
 from web_control import publish_control
@@ -45,6 +46,7 @@ def main():
                              "SMART-Prozess wird gestartet." if cfg.mount_enabled and cfg.smart_enabled else "SMART deaktiviert."))
     publish_backup({"state":"idle" if cfg.backup_enabled and not cfg.error else "disabled"})
     publish_control({"ready":False})
+    publish_activity({"coverage_from":time.monotonic(),"windows":[],"active":None})
     stop=Event()
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt)

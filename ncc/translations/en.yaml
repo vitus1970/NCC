@@ -64,6 +64,6 @@ configuration:
     description: Manual only. Backup SMART must always be healthy.
   backup_web_password:
     name: Password for backup start
-    description: Optional, 12–128 characters, only for the two manual actions in NCC administration. Empty = disabled.
+    description: Optional, 12–128 characters, only for the four manual actions in NCC administration. Empty = disabled.
 network:
   8098/tcp: Optional local user status page

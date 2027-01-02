@@ -74,7 +74,7 @@ class Tracker:
                 "lookback_seconds":OUTSIDE_WINDOW_SECONDS,
                 "last_at":self.outside_events[-1]["to_at"] if valid and self.outside_events else None}
 
-    def sample(self, values, now, at=None, *, command_window=False):
+    def sample(self, values, now, at=None, *, command_window=False, interval_scope=None):
         at = at or iso_now()
         result = {"sample_at": at, "sample_mono": now}
         if delta(values, values) is None:
@@ -93,11 +93,13 @@ class Tracker:
             self.outside_observed=False
             return result | {"state": "baseline", "baseline_at": at, "events": list(self.events),
                              "outside_ata":self.outside(now)}
-        scope="ata_window" if command_window else "outside_ata"
+        scope="ata_window" if command_window else (interval_scope or "outside_ata")
+        if scope not in ("ata_window","outside_ata","backup_overlap","unclassified"):
+            raise ValueError("Unbekannter SCSI-Messbereich.")
         if any(change.values()):
             self.events.append({"from_at": self.previous_at, "to_at": at, "scope":scope, **change})
             self.events = self.events[-32:]
-        if not command_window:
+        if scope=="outside_ata":
             # Immediate pre-command resampling is not a meaningful quiet window.
             if now-self.previous_mono >= OUTSIDE_MIN_GAP_SECONDS or change["requests"]:
                 self.outside_observed=True

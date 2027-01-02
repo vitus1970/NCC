@@ -1,4 +1,4 @@
-NCC – NAS Control Center 0.4.1
+NCC – NAS Control Center 0.4.2
 Installation/Update über das bestehende GitHub-Repository
 https://github.com/vitus1970/NCC
 
@@ -7,4 +7,6 @@ Produktiv-HDD bleibt RO; nur die Backup-HDD darf während eines expliziten Tests
 Vor Aktivierung ncc/DOCS.md lesen. Keine wichtigen Daten auf die alte kritische 500-GB-HDD.
 Keine SMB-/FTP-Freigaben. Keine automatische Löschung oder Wiederherstellung.
 
-Optional: Kennwort für Sicherungsstart setzen, danach zwei manuelle Schaltflächen in der Administration.
+Optional: Kennwort für Sicherungsstart setzen, danach vier manuelle Schaltflächen in der Administration.
+
+Nach Update von 0.4.1: zuerst Wiederherstellungstest, dann Sperrlogik testen. Vorhandene Testgenerationen werden verwendet; keine neue Testdatensicherung nötig. Austauschplanung ist nur lesend.

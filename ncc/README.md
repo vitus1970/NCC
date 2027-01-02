@@ -1,4 +1,4 @@
-# NCC – NAS Control Center 0.4.1
+# NCC – NAS Control Center 0.4.2
 
 Experimenteller Sicherungsbetrieb für Home Assistant OS (Raspberry Pi 5/ARM64 und AMD64).
 Standardmäßig bleibt die bisherige Nur-Lese-Hardwarediagnose aktiv, ohne Sicherungs-Schreibzugriff.
@@ -11,7 +11,9 @@ Standardmäßig bleibt die bisherige Nur-Lese-Hardwarediagnose aktiv, ohne Siche
 - SHA-256-Vergleich des gesamten Datei-/Verzeichnisbestands, synchronisierte Veröffentlichung.
 - Manuelle Sicherungsaufträge per Kennwort im Webinterface oder Sicherungsnummer; optionaler Stundenplan.
 - Lokale Zeitanzeige, separater Testdatei-Lauf mit zwei Generationen, Ergebnisstatistik.
+- Wiederherstellungstest ausschließlich synthetischer Testgenerationen (beide HDDs RO),
+  simulierte Sperrlogikprüfung und passive Festplattenaustausch-Planung.
 - Benutzerstatus bleibt nur lesbar; kein SMB/FTP, keine echte produktive Freigabe.
-- Kein Formatieren, Reparieren, Wiederherstellen, Host-Konfigurieren oder automatischer Festplattentausch.
+- Kein Formatieren, Reparieren, Wiederherstellen echter Nutzdaten, Host-Konfigurieren oder automatischer Festplattentausch.
 
-Vor Aktivierung unbedingt DOCS.md lesen. 0.4.1 ist ein Testmeilenstein, keine produktive Datensicherungsgarantie.
+Vor Aktivierung unbedingt DOCS.md lesen. 0.4.2 ist ein Testmeilenstein, keine produktive Datensicherungsgarantie.
