@@ -1,4 +1,4 @@
-"""One-way, root-owned telemetry. No HTTP-to-mount control channel."""
+"""One-way, root-owned telemetry. Independent of the bounded web request pipe."""
 from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone

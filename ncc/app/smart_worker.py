@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timedelta
 import logging
+from localtime import local_time, setup_logging
 import signal
 from threading import Event
 from time import monotonic
@@ -144,7 +145,7 @@ class Worker:
             event["minutes"]=minutes
         row["command_history"].append(event)
         row["command_history"]=row["command_history"][-24:]
-        logging.info("%s: ATA START %s UTC=%s",role,operation,event["start_at"])
+        logging.info("%s: ATA START %s Zeit=%s",role,operation,local_time(event["start_at"]))
         try:
             reading=self.runner.run(operation,self.bindings[role],self.devices[role],minutes)
             self.verify()
@@ -161,8 +162,8 @@ class Worker:
             # Close the command window even on failure. Never attribute its
             # aggregate requests (which may include concurrent I/O) to outsiders.
             self.sample_scsi(role,values=after,command_window=True)
-            logging.info("%s: ATA ENDE %s UTC=%s Ergebnis=%s SCSI-Fenster=%s",
-                         role,operation,event["end_at"],event.get("result","error"),event["scsi_delta"])
+            logging.info("%s: ATA ENDE %s Zeit=%s Ergebnis=%s SCSI-Fenster=%s",
+                         role,operation,local_time(event["end_at"]),event.get("result","error"),event["scsi_delta"])
 
     def scsi_values(self,role):
         try:
@@ -381,7 +382,7 @@ class Worker:
 
 def main():
     from main import read_config
-    logging.basicConfig(level=logging.INFO,format="%(asctime)s [NCC-SMART] %(message)s")
+    setup_logging("NCC-SMART")
     stop=Event()
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt); signal.signal(signal.SIGINT,halt)

@@ -1,5 +1,5 @@
 name: "NCC – NAS Control Center"
-version: "0.4.0"
+version: "0.4.1"
 slug: "ncc"
 description: "USB drive diagnostics and opt-in incremental backup test (no file sharing)"
 arch:
@@ -43,6 +43,7 @@ options:
   backup_request_id: 0
   backup_interval_hours: 0
   backup_allow_critical_source: false
+  backup_web_password: ""
 schema:
   source_uuid: str
   backup_uuid: str
@@ -65,3 +66,4 @@ schema:
   backup_request_id: int(0,9999)
   backup_interval_hours: int(0,720)
   backup_allow_critical_source: bool
+  backup_web_password: password

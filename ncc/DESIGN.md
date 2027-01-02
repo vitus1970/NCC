@@ -68,7 +68,7 @@ Diebstahl oder gemeinsame Strom-/Hardwarefehler.
 Das eigene Mount-/Netzwerk-Namespace ist absichtlich nur im Worker. PID 1 entfernt SYS_ADMIN
 vor dem Start der Webinstanz; diese droppt Root und sämtliche aktiven Capabilities.
 Ein Root-geschützter, flüchtiger Snapshot enthält Laufwerksgeneration, Mount-ID und
-Kapazitätsmessung. Es gibt keine Steuerbefehle vom Webprozess an den Worker.
+Kapazitätsmessung. Bis 0.4.0 gab es keine Steuerbefehle vom Webprozess an den Worker; ab 0.4.1 ausschließlich zwei feste Aufträge über den unten beschriebenen Kanal.
 Das schrittweise Freigabemodell ist weiterhin nur ein Policy-Modell, keine produktive
 Schreibfreigabe. Die spätere produktive Architektur muss Dateizugriff und Mount-Identität
 gemeinsam absichern; 0.2.0 soll nur die Hardware und Berechtigungen bestätigen.
@@ -180,3 +180,25 @@ eine neue Sicherungshistorie, ohne Daten alter UUIDs zu entfernen. Keine automat
 Formatierung oder Restore. Der spätere Festplattenmanager muss die aktive Bindung
 explizit wechseln, eine verifizierte Migration ausführen und die Host-udev-Regel
 separat sicher aktualisieren. Diese Schnittstelle ist in 0.4.0 noch nicht vorhanden.
+
+
+## 0.4.1 – Web-Auftragskanal und isolierte Testdaten
+
+Die frühere rein einseitige Telemetrie wird nur bei aktiviertem Sicherungstest und
+gesetztem separatem Kennwort um einen anonymen, gerichteten Pipe-FD ergänzt. Der
+Webprozess bleibt UID 10001 ohne Capabilities. Ausschließlich der Mount-Worker
+liest feste 67-Byte-Auftragsframes (B oder T, Einmal-Token); keine Pfade, Parameter,
+Systembefehle, fremden FDs oder Supervisor-Tokens. Einmal-Token und frischer Heartbeat
+im root-eigenen Laufzeitverzeichnis; kein Token in Diagnose oder Benutzerstatus.
+Nur echte Ingress-Verbindungen, zusätzlich Kennwortvergleich, begrenzte Fehlversuche,
+POST-Form und einmaliger Auftrag je Token. Kein direkter LAN-Admin-Port. Die Pipe
+wird nicht an ATA-/Rsync-Unterprozesse vererbt. Der Webprozess kann keine Hardware-
+prüfungen umgehen: der Root-Worker prüft Identität, SMART, private Mounts, Speicher,
+Sicherungssperre und RO-Rückkehr unverändert. Kein kryptografischer Schutz gegen
+eine bereits kompromittierte HTTP-Instanz; die Befehlsmenge begrenzt deren Wirkung.
+Der separate Testdatei-Lauf hat ein eigenes Archiv und überschreibt weder letzte
+Nutzdatensicherung noch deren Zeitplan. Testdaten nur in privatem Laufzeitverzeichnis
+erzeugen, nie auf der Produktiv-HDD. Beide Snapshot-Generationen bleiben erhalten.
+
+UTC als persistente Zeitbasis, Anzeige aus validiertem Supervisor-TZ (tzdata);
+monotone Dauer, keine Zeitumstellung des Hosts und keine zusätzlichen Geräteabfragen.

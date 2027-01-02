@@ -1,4 +1,4 @@
-"""Private persistent job metadata and read-only web telemetry; no web control channel."""
+"""Private persistent job metadata and read-only web telemetry; independent of the bounded web request pipe."""
 from __future__ import annotations
 
 from contextlib import contextmanager

@@ -1,4 +1,4 @@
-NCC – NAS Control Center 0.4.0
+NCC – NAS Control Center 0.4.1
 Installation/Update über das bestehende GitHub-Repository
 https://github.com/vitus1970/NCC
 
@@ -6,3 +6,5 @@ Neue Sicherungsfunktion ist standardmäßig AUS. Schutzmodus eingeschaltet lasse
 Produktiv-HDD bleibt RO; nur die Backup-HDD darf während eines expliziten Tests schreiben.
 Vor Aktivierung ncc/DOCS.md lesen. Keine wichtigen Daten auf die alte kritische 500-GB-HDD.
 Keine SMB-/FTP-Freigaben. Keine automatische Löschung oder Wiederherstellung.
+
+Optional: Kennwort für Sicherungsstart setzen, danach zwei manuelle Schaltflächen in der Administration.
