@@ -71,7 +71,7 @@ jobs:
           docker logs "$name" 2>&1 | grep PROFILE_SMB_READY
           docker run --rm --network "container:$name" --cap-drop=ALL \
             --entrypoint /usr/bin/smbclient ncc-ci:local //127.0.0.1/NCC -p 1445 -m SMB3 \
-            --client-protection=encrypt -I 127.0.0.1 -t 10 -U 'nccshare%Ncc-CI-Only-Password' -c ls
+            --client-protection=encrypt -I 127.0.0.1 -t 10 -U 'nccshare%Ncc-CI-Only-Password' -c 'put /etc/hostname profile-test; get profile-test /tmp/profile-test; del profile-test'
           docker stop -t 10 "$name"
 
 
