@@ -163,7 +163,7 @@ class Samba:
         conf=self.root/"smb.conf"
         fd=os.open(conf,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,"w") as f:
-            config=samba_config(self.root, share,writable, interfaces="127.0.0.1" if self.test else "")
+            config=samba_config(self.root, share,writable, interfaces="127.0.0.1" if self.test else "lo eth0")
             if self.test: config=config.replace("log level = 0","log level = 3")
             f.write(config)
         try:
@@ -186,6 +186,27 @@ class Samba:
             os.close(self.netfd)
         restrict_caps(CAPS,lock_privileges=False)
 
+    def listens(self):
+        # Passive process inspection: verify the listening socket belongs to the
+        # exact daemon, not merely that the PID exists or another port is open.
+        if not self.running(): return False
+        proc=Path(f"/proc/{self.proc.pid}")
+        sockets=set()
+        for f in (proc/"fd").iterdir():
+            try:
+                link=os.readlink(f)
+                if link.startswith("socket:[") and link.endswith("]"): sockets.add(link[8:-1])
+            except FileNotFoundError:
+                continue
+        for name in ("tcp","tcp6"):
+            try: rows=(proc/"net"/name).read_text().splitlines()[1:]
+            except FileNotFoundError: continue
+            for line in rows:
+                a=line.split()
+                if len(a)>9 and a[1].endswith(f":{PORT:04X}") and a[3]=="0A" and a[9] in sockets:
+                    return True
+        return False
+
     def start(self, share, password, writable):
         if self.proc is not None:
             raise MountError("SMB-Prozess bereits aktiv.")
@@ -198,9 +219,11 @@ class Samba:
                         preexec_fn=None if self.test else self.enter_network,
                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             self.pgid=self.proc.pid
-            time.sleep(0.7)
-            if self.proc.poll() is not None:
-                raise MountError("SMB-Dienst konnte nicht starten.")
+            deadline=time.monotonic()+8
+            while self.running() and time.monotonic()<deadline and not self.listens():
+                time.sleep(0.1)
+            if not self.listens():
+                raise MountError("SMB-Listener konnte nicht bestätigt werden.")
             if not self.test:
                 current=Path(f"/proc/{self.proc.pid}/attr/current").read_text().strip("\x00\n ")
                 if not current.endswith("//smb (enforce)"):
