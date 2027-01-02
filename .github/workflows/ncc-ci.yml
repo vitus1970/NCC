@@ -70,9 +70,11 @@ jobs:
             sleep 1
           done
           docker logs "$name" 2>&1 | grep PROFILE_SMB_READY
-          docker run --rm --network "container:$name" --cap-drop=ALL \
-            --entrypoint /usr/bin/smbclient ncc-ci:local //127.0.0.1/NCC -p 1445 -m SMB3 \
-            --client-protection=encrypt --option=interfaces=127.0.0.1 -I 127.0.0.1 -t 10 -U 'nccshare%Ncc-CI-Only-Password' -c 'put /etc/hostname profile-test; get profile-test /tmp/profile-test; del profile-test'
+          addr=$(docker inspect -f '{{(index .NetworkSettings.Networks "ncc-profile-net").IPAddress}}' "$name")
+          test -n "$addr"
+          docker run --rm --network ncc-profile-net --cap-drop=ALL \
+            --entrypoint /usr/bin/smbclient ncc-ci:local "//$addr/NCC" -p 1445 -m SMB3 \
+            --client-protection=encrypt --option=interfaces=eth0 -I "$addr" -t 10 -U 'nccshare%Ncc-CI-Only-Password' -c 'put /etc/hostname profile-test; get profile-test /tmp/profile-test; del profile-test'
           docker stop -t 10 "$name"
 
 
