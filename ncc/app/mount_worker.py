@@ -26,6 +26,7 @@ class MountWorker:
         self.measured = {}
         self.last_measure = None
         self.failed = False
+        self.smb = None
 
     def bindings(self):
         inv = self.scanner()
@@ -64,7 +65,7 @@ class MountWorker:
             logging.info("%s: Speicherplatzmessung ENDE Zeit=%s",role,local_time(iso_now()))
             measured[role] = capacity | {
                 "binding": asdict(mounted.binding), "mount_id": mounted.mount_id,
-                "measured_mono": now, "measured_at": iso_now(),
+                "measured_mono": now, "measured_at": iso_now(), "writable": mounted.writable,
             }
         self.verify_pair()
         self.measured, self.last_measure = measured, now
@@ -119,6 +120,26 @@ class MountWorker:
                                                    self.config.backup_device, writable=writable)
         self.verify_pair()
 
+    def switch_source(self, writable):
+        if not self.config.smb_enabled or self.failed or (writable and not self.config.smb_write_enabled):
+            raise MountError("Produktiv-Schreibmount nicht freigegeben.")
+        bindings = self.verify_pair()
+        current=self.mounted["source"]
+        if current.writable==writable:
+            return
+        if self.mounted["backup"].writable:
+            raise MountError("Backup muss außerhalb einer Sicherung schreibgeschützt sein.")
+        self.backend.unmount(current)
+        del self.mounted["source"]
+        if self.bindings()!=bindings:
+            raise MountError("Laufwerksidentität beim Mountwechsel verändert.")
+        self.mounted["source"]=self.backend.mount("source",bindings["source"],
+                        self.config.source_device,writable=writable)
+        self.verify_pair()
+        self._measure_pair()
+        self.publish("mounted","SMB-Schreibmount verifiziert." if writable else
+                     "Private Nur-Lese-Mounts verifiziert.",self.measured)
+
     def tick(self):
         if self.failed or set(self.mounted) != {"source","backup"}:
             return False
@@ -126,7 +147,7 @@ class MountWorker:
             self.verify_pair()
             if self.last_measure is None or self.clock() - self.last_measure >= self.config.capacity_interval_hours * 3600:
                 self._measure_pair()
-            self.publish("mounted", "Private Nur-Lese-Mounts verifiziert.", self.measured)
+            self.publish("mounted", "SMB-Schreibmount verifiziert." if self.mounted["source"].writable else "Private Nur-Lese-Mounts verifiziert.", self.measured)
             return True
         except (OSError, RuntimeError, ValueError) as err:
             self.fail(str(err))
@@ -134,6 +155,9 @@ class MountWorker:
 
     def fail(self, message):
         self.failed = True
+        if self.smb:
+            self.smb.close()
+            self.smb.latch()
         self.measured = {}
         # Invalidate the user-visible cache before attempting an unmount, which
         # can block if a USB bridge is failing. No automatic remount/retry.
@@ -143,6 +167,7 @@ class MountWorker:
             self.cleanup()
 
     def cleanup(self):
+        if self.smb: self.smb.close()
         if self.mounted: logging.info("Unmount START Zeit=%s",local_time(iso_now()))
         for err in self.backend.close():
             logging.error("Unmount: %s", err)
@@ -164,7 +189,9 @@ def main():
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt)
     signal.signal(signal.SIGINT,halt)
-    worker = MountWorker(read_config(), LinuxBackend())
+    cfg=read_config()
+    worker = MountWorker(cfg, LinuxBackend(allow_source_write=cfg.smb_enabled and cfg.smb_write_enabled))
+    netfd=None
     inbox=Inbox(fd) if fd is not None and worker.config.backup_web_password and worker.config.backup_enabled else None
     try:
         try:
@@ -172,7 +199,12 @@ def main():
             caps={CAP_SYS_ADMIN,CAP_DAC_OVERRIDE}
             if worker.config.backup_enabled:
                 caps.update({CAP_SETPCAP,17})  # SYS_RAWIO for explicitly requested fresh SMART
-            restrict_caps(caps)
+            if cfg.smb_enabled:
+                caps.update({0,3,5,6,7,8})
+                netfd=os.open("/proc/self/ns/net",os.O_RDONLY|os.O_CLOEXEC)
+            # Only the optional SMB child needs a stricter AppArmor exec transition.
+            # Its fixed executable sets no_new_privs after the transition.
+            restrict_caps(caps,lock_privileges=not cfg.smb_enabled)
         except (OSError, RuntimeError) as err:
             worker.fail(str(err))
             return 1
@@ -189,8 +221,18 @@ def main():
                     publish_backup({"state":"blocked","message":str(err)[:300]})
                     logging.error("Sicherungsdienst nicht verfügbar: %s",err)
                     controller=None
+                if cfg.smb_enabled and controller:
+                    from smb_service import SmbService
+                    worker.smb=SmbService(worker,controller,netfd)
+                    controller.before_job=worker.smb.before_job
                 next_check=monotonic()+worker.config.scan_interval_minutes*60
                 while not stop.is_set() and not worker.failed:
+                    if worker.smb:
+                        try:
+                            worker.smb.tick()
+                        except (OSError,RuntimeError,ValueError) as err:
+                            worker.fail("SMB-Sicherheitssperre: "+str(err)[:300])
+                            return 1
                     if monotonic()>=next_check:
                         if not worker.tick(): return 1
                         next_check=monotonic()+worker.config.scan_interval_minutes*60
@@ -201,6 +243,9 @@ def main():
                             publish_backup({"state":"failed","message":"Sicherungs-Metadaten oder Steuerung fehlgeschlagen."})
                             logging.error("Sicherungssteuerung beendet: %s",err)
                             if inbox: inbox.pause()
+                            if worker.smb:
+                                worker.fail("Sicherungssteuerung fehlgeschlagen, SMB beendet.")
+                                return 1
                             controller=None
                         if worker.failed: return 1
                     stop.wait(5)
@@ -213,6 +258,7 @@ def main():
         try:
             if inbox: inbox.pause()
             if fd is not None: os.close(fd)
+            if netfd is not None: os.close(netfd)
         finally:
             worker.stop()
 

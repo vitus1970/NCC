@@ -1,19 +1,23 @@
-# NCC – NAS Control Center 0.4.2
+# NCC – NAS Control Center 0.5.0
 
-Experimenteller Sicherungsbetrieb für Home Assistant OS (Raspberry Pi 5/ARM64 und AMD64).
-Standardmäßig bleibt die bisherige Nur-Lese-Hardwarediagnose aktiv, ohne Sicherungs-Schreibzugriff.
+Experimenteller NAS- und Sicherungsbetrieb für HAOS (ARM64/AMD64). Standardmäßig
+bleiben Diagnose und Nur-Lese-Mounts unverändert; SMB ist deaktiviert.
 
 - Zwei identifizierte USB-EXT4-HDDs, private Mounts, Speicherplatz, SMART und Standby.
-- Optionaler, standardmäßig deaktivierter lokaler Rsync-Sicherungstest. Quelle bleibt **immer** read-only;
-  ausschließlich die bestätigte Backup-HDD wird für den Lauf vorübergehend RW eingebunden.
-- Neuer vollständiger Sicherungsstand pro erfolgreichem Lauf; unveränderte Dateien können per Hardlink
-  wiederverwendet werden. Frühere Stände bleiben erhalten; keine automatische Löschung.
-- SHA-256-Vergleich des gesamten Datei-/Verzeichnisbestands, synchronisierte Veröffentlichung.
-- Manuelle Sicherungsaufträge per Kennwort im Webinterface oder Sicherungsnummer; optionaler Stundenplan.
-- Lokale Zeitanzeige, separater Testdatei-Lauf mit zwei Generationen, Ergebnisstatistik.
-- Wiederherstellungstest ausschließlich synthetischer Testgenerationen (beide HDDs RO),
-  simulierte Sperrlogikprüfung und passive Festplattenaustausch-Planung.
-- Benutzerstatus bleibt nur lesbar; kein SMB/FTP, keine echte produktive Freigabe.
-- Kein Formatieren, Reparieren, Wiederherstellen echter Nutzdaten, Host-Konfigurieren oder automatischer Festplattentausch.
+- Optionaler, verschlüsselter SMB3-Dienst mit festem Benutzer `nccshare`, eigenem
+  Kennwort und Freigabe `NCC` ausschließlich für den Ordner `NCC_Data`.
+- Schreibtest separat aktivierbar, nur nach erfolgreicher echter Nutzdatensicherung,
+  bestätigter Backup-Identität, SMART und Speicherplatz. Die kritische Produktiv-HDD
+  kann ausschließlich mittels ihrer UUID und des bekannten einen schwebenden Sektors
+  für wertlose Testdaten freigegeben werden. Keine Backup-SMART-Ausnahme.
+- Bei Fehler: aktive SMB-Sitzungen schließen; Freigabe nur RO, soweit Mounts sicher
+  bleiben; bei Identitäts-/Mountfehler Dienst komplett stoppen. Neue verifizierte
+  Nutzdatensicherung erforderlich. Passive Prüfungen verwenden keine HDD-Befehle.
+- Quelle während jeder Sicherung RO, Backup nur während der Sicherung RW.
+  Rsync-Snapshots mit SHA-256, ältere Generationen bleiben erhalten.
+- Wiederherstellungstest synthetischer Testgenerationen, simulierte Sperrlogik und
+  passive Austauschplanung weiterhin verfügbar.
+- Kein FTP, keine Mehrbenutzerverwaltung, keine automatische Migration oder Formatierung.
 
-Vor Aktivierung unbedingt DOCS.md lesen. 0.4.2 ist ein Testmeilenstein, keine produktive Datensicherungsgarantie.
+Vor Aktivierung DOCS.md lesen. 0.5.0 ist ein Entwicklungsmeilenstein, kein RAID1
+und keine produktive Datensicherungsgarantie.

@@ -1,6 +1,7 @@
 """Job controller used only by the isolated, root mount process."""
 from __future__ import annotations
 from datetime import datetime, timezone
+from dataclasses import asdict
 import logging
 from time import monotonic, time
 from backup import BackupError, make_snapshot, MAX_RUN
@@ -40,8 +41,12 @@ class Controller:
         if self.data and self.data.get("pair") != self.pair:
             self.data = {}
         if self.data.get("state") in ACTIVE:
+            if self.data.get("kind") in ("manual","scheduled","web"):
+                self.data["last_real_state"]="interrupted"
             self.data.update(state="interrupted", message="Vorheriger Lauf wurde nicht abgeschlossen.", ended_at=iso_now())
             self.store.save(self.data)
+        self.before_job=None
+        self.fresh_health={}
         self.started = None
         self.last_publish = -1.0
         self.emit(force=True)
@@ -105,9 +110,13 @@ class Controller:
             r=self.runner.run("backup_full", binding, selection)
             self.worker.verify_pair()
             result[role]={"level":r.level,"values":r.values,"at":iso_now()}
+            # Volatile, generation-bound: never reuse monotonic timestamps after restart.
+            if self.cfg.smb_enabled:
+                self.fresh_health[role]={"binding":asdict(binding),"level":r.level,
+                                         "values":r.values,"smart_mono":monotonic()}
             self.data["health"]=result
             self.emit(force=True)
-            if check_health(role,r.level,r.values,manual and self.cfg.backup_allow_critical_source):
+            if check_health(role,r.level,r.values,(manual and self.cfg.backup_allow_critical_source) or self.cfg.development_override()):
                 self.data["rescue"]=True
 
     def poll(self):
@@ -129,6 +138,7 @@ class Controller:
                 kind=web_kind
             if kind:
                 if self.inbox: self.inbox.pause()
+                if self.before_job and kind!="policy_test": self.before_job(kind)
                 self.run(kind)
 
     def run(self, kind):
@@ -147,11 +157,18 @@ class Controller:
         last_fixture=self.data.get("last_fixture_success")
         last_restore=self.data.get("last_restore_success")
         last_policy=self.data.get("last_policy_success")
+        recovery=self.data.get("smb_recovery_required",False)
+        real=kind in ("manual","scheduled","web")
+        last_real=self.data.get("last_real_state")
+        # Existing 0.4.2 real success is accepted only if it was the last actual job.
+        if last_real is None and self.data.get("kind") in ("manual","scheduled","web"):
+            last_real=self.data.get("state")
         attempt=self.data.get("attempt_epoch") if kind in ("fixture","restore","policy_test") else self.clock()
         self.data={"pair":self.pair,"state":"checking","message":"","kind":kind,
                    "attempt_epoch":attempt,"started_at":iso_now(),"last_success":last,
                    "last_fixture_success":last_fixture,"last_restore_success":last_restore,
-                   "last_policy_success":last_policy,"progress":{}}
+                   "last_policy_success":last_policy,"progress":{},
+                   "last_real_state":"checking" if real else last_real,"smb_recovery_required":recovery}
         self.store.save(self.data)
         self.emit(force=True)
         logging.info("Sicherung gestartet (%s).",kind)
@@ -238,6 +255,11 @@ class Controller:
                 self.data[keys.get(kind,"last_success")]=result
             else:
                 self.data.update(state=phase,message=error or "Sicherung nicht bestätigt.")
+            if kind!="policy_test" and self.data["state"]!="success":
+                self.data["smb_recovery_required"]=True
+            if real:
+                self.data["last_real_state"]=self.data["state"]
+                self.data["smb_recovery_required"]=self.data["state"]!="success"
             self.data["ended_at"]=iso_now()
             self.store.save(self.data)
             self.emit(force=True)

@@ -1,7 +1,7 @@
 name: "NCC – NAS Control Center"
-version: "0.4.2"
+version: "0.5.0"
 slug: "ncc"
-description: "USB drive diagnostics and opt-in incremental backup test (no file sharing)"
+description: "USB NAS with opt-in SMB write test, SMART and verified incremental backup"
 arch:
   - aarch64
   - amd64
@@ -21,8 +21,10 @@ privileged:
 host_network: false
 ports:
   8098/tcp: null
+  1445/tcp: null
 ports_description:
   8098/tcp: "Optional local, read-only user status page"
+  1445/tcp: "Optional authenticated SMB3 (host port 1445 or 445)"
 options:
   source_uuid: ""
   backup_uuid: ""
@@ -44,6 +46,10 @@ options:
   backup_interval_hours: 0
   backup_allow_critical_source: false
   backup_web_password: ""
+  smb_enabled: false
+  smb_write_enabled: false
+  smb_development_uuid: ""
+  smb_password: ""
 schema:
   source_uuid: str
   backup_uuid: str
@@ -67,3 +73,7 @@ schema:
   backup_interval_hours: int(0,720)
   backup_allow_critical_source: bool
   backup_web_password: password
+  smb_enabled: bool
+  smb_write_enabled: bool
+  smb_development_uuid: str
+  smb_password: password

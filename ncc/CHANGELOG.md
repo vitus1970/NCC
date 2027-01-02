@@ -1,3 +1,15 @@
+## 0.5.0 – Optionale SMB3-Entwicklungsfreigabe
+- Explizites Opt-in für SMB, Schreiben und UUID-gebundene Ausnahme für die bekannte
+  SMART-Auffälligkeit der Testquelle. Backup bleibt strikt geprüft.
+- Einzelkonto nccshare, separate verschlüsselte SMB3-Freigabe NCC_Data;
+  Port 1445 standardmäßig nicht veröffentlicht.
+- Private Mounts, eigener AppArmor-Unterprozess; Sitzungen schließen vor
+  jedem Sicherungslauf und bei erkanntem Fehler, Schreibschutz bzw. Dienst-Aus.
+- Neue reguläre verifizierte Sicherung erforderlich nach Störung. Keine
+  automatische Migration oder FTP; keine synchrone Spiegelung.
+- Passive Geräteprüfung alle 5 Sekunden nur im SMB-Modus, alte SMART-/Standby-
+  Intervalle unverändert. Statusseite zeigt reale Freigabe und Entwicklungswarnung.
+
 ## 0.4.2 – Wiederherstellungstest und sichere Austauschvorbereitung
 
 - Wiederherstellung der zwei bestätigten synthetischen Testgenerationen (auch 0.4.1)

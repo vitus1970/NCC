@@ -1,8 +1,75 @@
-# NCC 0.4.2 – Kontrollierter Sicherungs- und Wiederherstellungstest
+# NCC 0.5.0 – SMB-Entwicklungsbetrieb
 
-**Keine produktive Dateifreigabe. Schutzmodus eingeschaltet lassen.** Das Update
-ändert keine HAOS-Regeln. Die bisherigen UUIDs, Blockgeräte und Standby-Einstellungen
-bleiben gültig. Neue Funktionen sind standardmäßig deaktiviert.
+**SMB standardmäßig aus. Nur unwichtige Testdateien verwenden.** Die bisherige
+Nur-Lese-Diagnose und Sicherungsfunktionen bleiben erhalten. Keine HAOS-Änderung.
+
+## SMB-Schreibtest einrichten
+
+1. Aktualisieren und alle bisherigen UUIDs, Blockgeräte und Standby-Optionen
+   unverändert lassen. Schutzmodus eingeschaltet lassen.
+2. In der App-Konfiguration Mount, SMART und Sicherung aktivieren. Einmaliger
+   Standby-Test muss 0 sein. SMB3 und SMB-Schreibtest aktivieren; eigenes
+   12–128 Zeichen langes druckbares ASCII-SMB-Kennwort hinterlegen.
+3. Nur bei der alten 500-GB-Testplatte: exakte Produktiv-UUID in
+   „Entwicklungs-Ausnahme für kritische Produktiv-HDD“ eintragen. Das Feld
+   leer lassen, sobald eine gesunde Platte verwendet wird. Die Ausnahme
+   gilt für die bekannte Auffälligkeit (ein schwebender, keine ersetzten
+   oder unkorrigierbaren Sektoren). Eine Änderung der Quelle setzt die Ausnahme
+   außer Kraft. Backup-SMART wird niemals übergangen. Kein Kennwort in Diagnosen.
+4. Im Abschnitt Netzwerk Port 1445/tcp veröffentlichen, z.B. Host-Port 1445.
+   Der offizielle HA-Samba-Dienst kann dabei auf 445 weiterlaufen.
+   Für Standard-SMB auf 445 den HA-Samba-Dienst zuerst stoppen, dann 1445/tcp
+   von NCC auf Host-Port 445 abbilden. Nicht am Router ins Internet freigeben.
+5. NCC neu starten. In der Administration einen **regulären Sicherungslauf**
+   starten (nicht Testdateien, Restore oder Sperrlogik). Die bisherige
+   Rettungseinstellung darf für manuelle Läufe aktiv bleiben.
+   Nach diesem erfolgreichen Lauf und aktueller SMART-Bestätigung kann
+   die Freigabe schreibbar werden; ohne Bestätigung bleibt sie gesperrt.
+6. Mac Finder > Gehe zu > Mit Server verbinden:
+   `smb://homeassistant.local:1445/NCC` (bei Host-Port 445 ohne Port).
+   Benutzer `nccshare`, eigenes SMB-Kennwort. SMB3-Verschlüsselung obligatorisch.
+   Windows normalerweise Host-Port 445 verwenden. Kein Gastzugriff,
+   kein SMB1, keine Backup-Freigabe, kein NetBIOS.
+7. Kleine wertlose Datei anlegen, öffnen, umbenennen und löschen. Eine zweite
+   Datei anlegen und einen regulären Sicherungslauf starten. Während des Laufs
+   wird SMB geschlossen, die Quelle RO gemountet. Nach erfolgreicher Prüfung
+   und erneutem Start ggf. im Client neu verbinden. Prüfen, ob Dateizahl und
+   gesicherte Größe passen. Keine USB-HDD im Schreibbetrieb abziehen.
+
+### Sicherheitsgrenzen
+
+- Die Freigabe zeigt ausschließlich den neu angelegten Ordner NCC_Data auf
+  der bestätigten Produktiv-HDD. NCC übernimmt keine bereits vorhandenen
+  Verzeichnisse mit unpassender Eigentümerschaft. Die Sicherung erfasst
+  weiterhin den gesamten zulässigen Quell-Dateibestand.
+- Der SMB-Prozess läuft in derselben privaten Mount-Namespace wie der
+  Root-Mountworker, aber in der ursprünglichen Container-Netzwerk-Namespace,
+  in separatem AppArmor-Unterprofil, mit reduzierten Linux-Capabilities und
+  no_new_privs. Bei unbestätigter Isolation wird der Dienst nicht freigegeben.
+- Alle 5 Sekunden passive Identitäts-/Mountprüfung im SMB-Modus; kein
+  zusätzlicher SMART-Befehl, keine periodische Verzeichnisabtastung. SMART-
+  und Kapazitätsintervalle wie vorher; veraltete SMART-Daten sperren
+  Schreibzugriff. Eventuell wachende HDDs durch externe Prozesse bleiben
+  möglich. Beim Start/Mountwechsel, Sicherung und realem Zugriff wachen HDDs auf.
+- Bei Gesundheits-/Sicherungsfehler laufende SMB-Sitzungen schließen, dann
+  soweit sicher die Quelle RO einbinden und ausschließlich lesend anbieten.
+  Bei Mount-/Identitätsfehler komplette Freigabe aus. Nach einer erkannten
+  Störung braucht es eine neue erfolgreiche reguläre Sicherung.
+- Dateischreiben und Backup sind **nicht synchron**. Änderungen seit der
+  letzten erfolgreichen Sicherung können bei plötzlichem Quellplattenausfall
+  verloren gehen. Erkennung ist nicht augenblicklich (passive Prüfzyklen,
+  SMART-Intervalle); kein echtes RAID1. Entwicklungsmodus abschalten, wenn
+  technische Tests abgeschlossen sind. Ein fester Benutzer; Mehrbenutzer-
+  Verwaltung, FTP und echter Nutzdaten-Restore in späteren Versionen.
+- Bei Fehlern: keine Schutzmaßnahmen des HAOS abschalten. NCC-Diagnose und
+  Protokoll herunterladen. Bei abgeschaltetem SMB bleiben reine Diagnose/
+  Backup-Tests wie bisher möglich.
+
+## Historische Dokumentation 0.4.2 und früher
+
+Die folgenden Abschnitte beschreiben die damaligen Nur-Lese-/Sicherungs-
+Testversionen. Aussagen wie „keine Dateifreigabe“ und „Quelle immer RO“ gelten
+in 0.5.0 weiterhin bei deaktiviertem SMB, nicht für den expliziten SMB-Schreibtest.
 
 ## Neu in 0.4.2: Wiederherstellung, Sperrlogik und Austauschplanung
 

@@ -65,5 +65,18 @@ configuration:
   backup_web_password:
     name: Password for backup start
     description: Optional, 12–128 characters, only for the four manual actions in NCC administration. Empty = disabled.
+  smb_enabled:
+    name: Enable SMB3 file share
+    description: Single local account nccshare, share NCC. Publish port 1445 separately.
+  smb_write_enabled:
+    name: Enable SMB write test
+    description: Off by default; requires verified health, backup space and successful real backup.
+  smb_development_uuid:
+    name: Critical source development exception (UUID)
+    description: Test data only. Enter exact source UUID, blank disables exception. Never overrides backup checks.
+  smb_password:
+    name: SMB password (user nccshare)
+    description: Separate 12–128 printable ASCII character password.
 network:
   8098/tcp: Optional local user status page
+  1445/tcp: Local SMB3 (host port 1445 or 445; no Internet)

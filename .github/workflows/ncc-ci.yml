@@ -48,6 +48,46 @@ jobs:
           docker run --rm --network none --cap-drop=ALL --security-opt=no-new-privileges \
             --entrypoint python3 ncc-ci:local -c 'import tempfile; from backup import sync_disk; import subprocess; subprocess.run(["/usr/bin/rsync","--version"],check=True); d=tempfile.TemporaryDirectory(); sync_disk(d.name); d.cleanup()'
 
+      - name: AppArmor-Profil und isolierten SMB-Start prüfen
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apparmor_parser -r -T ncc/apparmor.txt
+          name=ncc-profile-ci
+          docker network create --internal ncc-profile-net
+          trap 'sudo dmesg | grep -E "apparmor=.*(ncc|smbd)" | tail -60 || true; docker logs "$name" || true; docker rm -f "$name" || true; docker network rm ncc-profile-net || true; sudo apparmor_parser -R ncc/apparmor.txt || true' EXIT
+          docker run -d --name "$name" --network ncc-profile-net --cap-drop=ALL \
+            --cap-add=SYS_ADMIN --cap-add=SYS_RAWIO --cap-add=SETPCAP --cap-add=CHOWN \
+            --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=KILL --cap-add=SETUID --cap-add=SETGID \
+            --security-opt apparmor=ncc \
+            -v "$GITHUB_WORKSPACE/ncc/tests:/opt/ncc/tests:ro" \
+            -e PYTHONPATH=/opt/ncc --entrypoint python3 ncc-ci:local /opt/ncc/tests/smb_profile_ci.py
+          for i in $(seq 1 30); do
+            if docker logs "$name" 2>&1 | grep -q PROFILE_SMB_READY; then break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+              docker logs "$name"; exit 1
+            fi
+            sleep 1
+          done
+          docker logs "$name" 2>&1 | grep PROFILE_SMB_READY
+          addr=$(docker inspect -f '{{(index .NetworkSettings.Networks "ncc-profile-net").IPAddress}}' "$name")
+          test -n "$addr"
+          docker run --rm --network ncc-profile-net --cap-drop=ALL \
+            --entrypoint /usr/bin/smbclient ncc-ci:local "//$addr/NCC" -p 1445 -m SMB3 \
+            --client-protection=encrypt --option=interfaces=eth0 -I "$addr" -t 10 -U 'nccshare%Ncc-CI-Only-Password' -c 'put /etc/hostname profile-test; get profile-test /tmp/profile-test; del profile-test'
+          docker stop -t 10 "$name"
+
+
+      - name: Echte SMB3-Dateiübertragung und Schreibsperre (Loopback)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
+            --cap-add=FOWNER --cap-add=KILL --cap-add=SETUID --cap-add=SETGID --security-opt=no-new-privileges \
+            -v "$GITHUB_WORKSPACE/ncc/tests:/opt/ncc/tests:ro" \
+            -e PYTHONPATH=/opt/ncc -e NCC_REAL_SMB_TEST=1 --entrypoint python3 ncc-ci:local \
+            -m unittest discover -s /opt/ncc/tests -p test_smb.py -v 2>&1 | tee -a .ci/TESTERGEBNIS.txt
+
       - name: Installationspaket erstellen
         run: python3 scripts/package.py --test-log .ci/TESTERGEBNIS.txt
 

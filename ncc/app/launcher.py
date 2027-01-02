@@ -35,11 +35,11 @@ def main():
     os.umask(0o022)
     setup_logging("NCC-INIT")
     private_dir(RUN_DIR,0o755)
-    private_dir(MOUNT_ROOT,0o700)
+    cfg=read_config()
+    private_dir(MOUNT_ROOT,0o711 if cfg.smb_enabled else 0o700)
     for role in ("source","backup"):
         target=MOUNT_ROOT/role
         private_dir(target,0o700)
-    cfg=read_config()
     write_state(state_record("starting" if cfg.mount_enabled else "disabled",
                              "Einbindungsprozess noch nicht gestartet." if cfg.mount_enabled else "Einbindung deaktiviert."))
     write_smart(state_record("starting" if cfg.mount_enabled and cfg.smart_enabled else "disabled",
@@ -94,6 +94,9 @@ def main():
                 if cfg.backup_enabled:
                     publish_backup({"state":"failed","message":"Einbindungsprozess beendet. Sicherung nicht bestätigt."})
                 publish_control({'ready':False})
+                if cfg.smb_enabled:
+                    logging.error("SMB-Mountworker beendet; gesamter Container wird zur Sitzungssperre beendet.")
+                    return 1
                 worker=None
             if smart is not None and smart.poll() is not None:
                 if read_smart().get("state") not in ("error","stopped"):
