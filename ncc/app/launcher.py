@@ -17,6 +17,9 @@ from privileges import restrict_caps
 from smart_state import write_smart,read_smart
 from backup_state import publish_backup
 
+from localtime import setup_logging, zone_name
+from web_control import publish_control
+
 APP = Path("/opt/ncc")
 
 def private_dir(path: Path, mode: int):
@@ -29,7 +32,7 @@ def main():
     if os.geteuid() != 0:
         raise RuntimeError("Launcher benötigt Root für den getrennten Einbindungsprozess.")
     os.umask(0o022)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [NCC-INIT] %(message)s")
+    setup_logging("NCC-INIT")
     private_dir(RUN_DIR,0o755)
     private_dir(MOUNT_ROOT,0o700)
     for role in ("source","backup"):
@@ -41,6 +44,7 @@ def main():
     write_smart(state_record("starting" if cfg.mount_enabled and cfg.smart_enabled else "disabled",
                              "SMART-Prozess wird gestartet." if cfg.mount_enabled and cfg.smart_enabled else "SMART deaktiviert."))
     publish_backup({"state":"idle" if cfg.backup_enabled and not cfg.error else "disabled"})
+    publish_control({"ready":False})
     stop=Event()
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt)
@@ -50,10 +54,18 @@ def main():
     smart=None
     # Neither process needs Home Assistant API credentials or any inherited
     # application-specific environment values.
-    env={"PATH":"/usr/local/bin:/usr/bin:/bin","PYTHONUNBUFFERED":"1","PYTHONDONTWRITEBYTECODE":"1"}
+    env={"PATH":"/usr/local/bin:/usr/bin:/bin","PYTHONUNBUFFERED":"1","PYTHONDONTWRITEBYTECODE":"1","TZ":zone_name()}
+    rfd=wfd=None
     try:
         if cfg.mount_enabled and not cfg.error:
-            worker=subprocess.Popen([sys.executable,str(APP/"mount_worker.py")],env=env)
+            if cfg.backup_enabled and cfg.backup_web_password:
+                rfd,wfd=os.pipe2(os.O_NONBLOCK|os.O_CLOEXEC)
+            worker=subprocess.Popen([sys.executable,str(APP/"mount_worker.py")],
+                                    env=env|({"NCC_CONTROL_FD":str(rfd)} if rfd is not None else {}),
+                                    pass_fds=(rfd,) if rfd is not None else ())
+            if rfd is not None:
+                os.close(rfd)
+                rfd=None
             procs.append(worker)
             if cfg.smart_enabled:
                 smart=subprocess.Popen([sys.executable,str(APP/"smart_worker.py")],env=env)
@@ -62,7 +74,12 @@ def main():
         # subsequently started HTTP process cannot reacquire it via exec.
         # Keep SETUID/SETGID for the web process's irreversible UID drop.
         restrict_caps({1,5,6,7})  # DAC_OVERRIDE, KILL, SETGID, SETUID
-        web=subprocess.Popen([sys.executable,str(APP/"main.py"),"--haos"],env=env)
+        web=subprocess.Popen([sys.executable,str(APP/"main.py"),"--haos"],
+                             env=env|({"NCC_CONTROL_FD":str(wfd)} if wfd is not None else {}),
+                             pass_fds=(wfd,) if wfd is not None else ())
+        if wfd is not None:
+            os.close(wfd)
+            wfd=None
         procs.append(web)
         while not stop.wait(1):
             if web.poll() is not None:
@@ -74,6 +91,7 @@ def main():
                 logging.warning("Einbindungsprozess beendet (Code %s). Diagnose bleibt verfügbar.",worker.returncode)
                 if cfg.backup_enabled:
                     publish_backup({"state":"failed","message":"Einbindungsprozess beendet. Sicherung nicht bestätigt."})
+                publish_control({'ready':False})
                 worker=None
             if smart is not None and smart.poll() is not None:
                 if read_smart().get("state") not in ("error","stopped"):
@@ -82,6 +100,8 @@ def main():
                 smart=None
         return 0
     finally:
+        for fd in (rfd,wfd):
+            if fd is not None: os.close(fd)
         # Worker receives SIGTERM and normally unmounts both filesystems.
         for p in procs:
             if p.poll() is None:

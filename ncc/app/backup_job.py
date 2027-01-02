@@ -7,6 +7,7 @@ from backup import BackupError, make_snapshot, MAX_RUN, RESERVE
 import os
 from backup_state import JobStore, hardware_lock, publish_backup
 from mount_state import iso_now
+from fixture import fixture_run
 from smart import Runner
 
 ACTIVE = {"checking", "scanning", "copying", "verifying", "committing", "closing"}
@@ -21,12 +22,13 @@ LABELS = {
 
 class Controller:
     def __init__(self, worker, stop, store=None, publish=publish_backup, runner=None,
-                 snapshot=make_snapshot, clock=time):
+                 snapshot=make_snapshot, clock=time, inbox=None, fixture=fixture_run):
         self.worker, self.cfg, self.stop = worker, worker.config, stop
         self.store = store if store is not None else JobStore()
         self.publish = publish
         self.runner = runner if runner is not None else Runner()
         self.snapshot = snapshot
+        self.inbox, self.fixture = inbox, fixture
         self.clock = clock
         self.pair = [self.cfg.source_uuid, self.cfg.backup_uuid]
         self.data = self.store.read()
@@ -115,23 +117,42 @@ class Controller:
     def poll(self):
         self.emit()
         kind=self.due()
-        if not kind or self.stop.is_set():
+        if self.stop.is_set() or self.worker.failed:
+            if self.inbox: self.inbox.pause()
+            return
+        if self.inbox and not kind:
+            self.inbox.offer()
+        pending=self.inbox and self.inbox.pending()
+        if not kind and not pending:
             return
         with hardware_lock() as locked:
             if not locked:
                 return
-            self.run(kind)
+            web_kind=self.inbox.take() if pending else None
+            if web_kind:
+                kind=web_kind
+            if kind:
+                if self.inbox: self.inbox.pause()
+                self.run(kind)
 
     def run(self, kind):
         if self.worker.failed or self.stop.is_set():
             return
-        self.started=monotonic()
-        self.last_guard=-2
+        if kind not in ("manual","scheduled","web","fixture"):
+            raise ValueError("Unbekannter Sicherungsauftrag.")
+        if kind in ("web","fixture") and not self.cfg.backup_web_password:
+            raise ValueError("Webaufträge deaktiviert.")
         if kind=="manual" and not self.store.claim(self.cfg.backup_request_id):
             return
+        manual=kind!="scheduled"
+        self.started=monotonic()
+        self.last_guard=-2
         last=self.data.get("last_success")
+        last_fixture=self.data.get("last_fixture_success")
+        attempt=self.data.get("attempt_epoch") if kind=="fixture" else self.clock()
         self.data={"pair":self.pair,"state":"checking","message":"","kind":kind,
-                   "attempt_epoch":self.clock(),"started_at":iso_now(),"last_success":last,"progress":{}}
+                   "attempt_epoch":attempt,"started_at":iso_now(),"last_success":last,
+                   "last_fixture_success":last_fixture,"progress":{}}
         self.store.save(self.data)
         self.emit(force=True)
         logging.info("Sicherung gestartet (%s).",kind)
@@ -140,7 +161,7 @@ class Controller:
         phase="blocked"
         switched=False
         try:
-            self.health(kind=="manual")
+            self.health(manual)
             self.guard()
             phase="failed"
             self.worker.publish("backup_running","Sicherung aktiv; keine Dateifreigaben.")
@@ -149,10 +170,15 @@ class Controller:
             self.last_guard=-2
             self.guard()
             previous=last.get("snapshot") if isinstance(last,dict) else None
-            success=self.snapshot(self.worker.mounted["source"].target,
-                                  self.worker.mounted["backup"].target,
-                                  self.cfg.source_uuid,previous,self.guard,self.progress,
-                                  before_commit=lambda:self.health(kind=="manual"))
+            if kind=="fixture":
+                success=self.fixture(self.worker.mounted["backup"].target,
+                                     self.cfg.source_uuid,self.guard,self.progress,
+                                     before_commit=lambda:self.health(manual))
+            else:
+                success=self.snapshot(self.worker.mounted["source"].target,
+                                      self.worker.mounted["backup"].target,
+                                      self.cfg.source_uuid,previous,self.guard,self.progress,
+                                      before_commit=lambda:self.health(manual))
             self.guard()
         except (OSError, RuntimeError, ValueError, RecursionError, TimeoutError) as err:
             error=str(err)[:300]
@@ -170,9 +196,12 @@ class Controller:
                     error="Rückkehr zur Nur-Lese-Einbindung fehlgeschlagen."
                     phase="failed"
                     self.worker.fail(str(err))
+            duration=round(max(0,monotonic()-self.started),3)
+            self.data["duration_seconds"]=duration
             if success is not None and error is None:
-                self.data.update(state="success",message="Dateibestand und SHA-256 geprüft.",
-                                 last_success=success | {"at":iso_now(),"rescue":bool(self.data.get("rescue"))}, progress=success)
+                result=success | {"at":iso_now(),"rescue":bool(self.data.get("rescue")),"duration_seconds":duration}
+                self.data.update(state="success",message=("Testdateien und beide Generationen geprüft; keine Nutzdatensicherung." if kind=="fixture" else "Dateibestand und SHA-256 geprüft."),progress=success)
+                self.data["last_fixture_success" if kind=="fixture" else "last_success"]=result
             else:
                 self.data.update(state=phase,message=error or "Sicherung nicht bestätigt.")
             self.data["ended_at"]=iso_now()

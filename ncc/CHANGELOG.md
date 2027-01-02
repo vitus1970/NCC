@@ -1,3 +1,11 @@
+## 0.4.1 – Lokale Zeit und manueller Web-Auftrag
+
+- HA-Zeitzone inklusive Sommer-/Winterzeit in Log und Oberfläche; UTC intern unverändert.
+- Optionaler, kennwortgeschützter manueller Sicherungsstart aus NCC ohne Neustart.
+- Separater Zwei-Generationen-Test mit synthetischen Testdateien, SHA-256 und Hardlinks.
+- Letzte reguläre Sicherung und Testlauf separat, jeweils Dateizahl, Umfang und Dauer.
+- Sicherheits- und Standby-Grenzen unverändert; Quelle RO, keine SMB-/FTP-Dienste.
+
 ## 0.4.0 – Sicherungstest
 - Opt-in Rsync-Snapshots mit Hardlink-Wiederverwendung, SHA-256-Vergleich, syncfs,
   privater temporärer Backup-RW-Einbindung und unveränderter RO-Quelle.

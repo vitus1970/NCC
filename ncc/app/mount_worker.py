@@ -1,7 +1,10 @@
 """Privileged, network-isolated mount and opt-in backup worker. No network listener or HTTP commands."""
 from __future__ import annotations
 from dataclasses import asdict
+import os
 import logging
+from localtime import local_time, setup_logging
+from web_control import Inbox, inherited_fd
 import signal
 from threading import Event
 from time import monotonic
@@ -50,13 +53,13 @@ class MountWorker:
         measured = {}
         now = self.clock()
         for role,mounted in self.mounted.items():
-            logging.info("%s: Speicherplatzmessung START UTC=%s",role,iso_now())
+            logging.info("%s: Speicherplatzmessung START Zeit=%s",role,local_time(iso_now()))
             try:
                 capacity = self.backend.measure(mounted)
             except (OSError,RuntimeError,ValueError):
-                logging.warning("%s: Speicherplatzmessung FEHLER UTC=%s",role,iso_now())
+                logging.warning("%s: Speicherplatzmessung FEHLER Zeit=%s",role,local_time(iso_now()))
                 raise
-            logging.info("%s: Speicherplatzmessung ENDE UTC=%s",role,iso_now())
+            logging.info("%s: Speicherplatzmessung ENDE Zeit=%s",role,local_time(iso_now()))
             measured[role] = capacity | {
                 "binding": asdict(mounted.binding), "mount_id": mounted.mount_id,
                 "measured_mono": now, "measured_at": iso_now(),
@@ -82,13 +85,13 @@ class MountWorker:
             for role,binding in bindings.items():
                 if self.bindings() != bindings:
                     raise MountError("Laufwerkszuordnung änderte sich vor dem Mount.")
-                logging.info("%s: Nur-Lese-Mount START UTC=%s",role,iso_now())
+                logging.info("%s: Nur-Lese-Mount START Zeit=%s",role,local_time(iso_now()))
                 try:
                     self.mounted[role] = self.backend.mount(role,binding,selected[role])
                 except (OSError,RuntimeError,ValueError):
-                    logging.warning("%s: Nur-Lese-Mount FEHLER UTC=%s",role,iso_now())
+                    logging.warning("%s: Nur-Lese-Mount FEHLER Zeit=%s",role,local_time(iso_now()))
                     raise
-                logging.info("%s: Nur-Lese-Mount ENDE UTC=%s",role,iso_now())
+                logging.info("%s: Nur-Lese-Mount ENDE Zeit=%s",role,local_time(iso_now()))
             self.verify_pair()
             self._measure_pair()
             self.publish("mounted", "Beide EXT4-Dateisysteme schreibgeschützt eingebunden.", self.measured)
@@ -138,10 +141,10 @@ class MountWorker:
             self.cleanup()
 
     def cleanup(self):
-        if self.mounted: logging.info("Unmount START UTC=%s",iso_now())
+        if self.mounted: logging.info("Unmount START Zeit=%s",local_time(iso_now()))
         for err in self.backend.close():
             logging.error("Unmount: %s", err)
-        if self.mounted: logging.info("Unmount ENDE UTC=%s",iso_now())
+        if self.mounted: logging.info("Unmount ENDE Zeit=%s",local_time(iso_now()))
         self.mounted.clear()
 
     def stop(self):
@@ -153,12 +156,14 @@ class MountWorker:
 
 def main():
     from main import read_config
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [NCC-MOUNT] %(message)s")
+    setup_logging("NCC-MOUNT")
+    fd=inherited_fd()
     stop = Event()
     def halt(*_): stop.set()
     signal.signal(signal.SIGTERM,halt)
     signal.signal(signal.SIGINT,halt)
     worker = MountWorker(read_config(), LinuxBackend())
+    inbox=Inbox(fd) if fd is not None and worker.config.backup_web_password and worker.config.backup_enabled else None
     try:
         try:
             require_mount_profile()
@@ -176,7 +181,7 @@ def main():
                 try:
                     runner=Runner()
                     runner.preflight(worker.config.standby_minutes,False,backup_enabled=True)
-                    controller=Controller(worker,stop,runner=runner)
+                    controller=Controller(worker,stop,runner=runner,inbox=inbox)
                 except (OSError,RuntimeError,ValueError) as err:
                     publish_backup({"state":"blocked","message":str(err)[:300]})
                     logging.error("Sicherungsdienst nicht verfügbar: %s",err)
@@ -192,6 +197,7 @@ def main():
                         except (OSError,RuntimeError,ValueError) as err:
                             publish_backup({"state":"failed","message":"Sicherungs-Metadaten oder Steuerung fehlgeschlagen."})
                             logging.error("Sicherungssteuerung beendet: %s",err)
+                            if inbox: inbox.pause()
                             controller=None
                         if worker.failed: return 1
                     stop.wait(5)
@@ -201,7 +207,11 @@ def main():
                         return 1
         return 1 if worker.failed else 0
     finally:
-        worker.stop()
+        try:
+            if inbox: inbox.pause()
+            if fd is not None: os.close(fd)
+        finally:
+            worker.stop()
 
 if __name__ == "__main__":
     raise SystemExit(main())

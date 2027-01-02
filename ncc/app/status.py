@@ -1,7 +1,7 @@
 """Cached, passive diagnostics and clearly separated demo data."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from threading import Lock, Event, Thread
 from time import monotonic
@@ -15,8 +15,9 @@ from smart import timer_code
 from standby_test import valid_id
 from backup_state import read_backup
 from backup_job import LABELS, ACTIVE
+from localtime import zone_name
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -53,6 +54,7 @@ class Config:
     backup_request_id: int = 0
     backup_interval_hours: int = 0
     backup_allow_critical_source: bool = False
+    backup_web_password: str = field(default="", repr=False)
 
     def power_interval(self, role: str) -> int:
         return self.source_power_interval_minutes if role == "source" else self.backup_power_interval_minutes
@@ -105,13 +107,17 @@ class Config:
                 or type(interval) is not int or (interval != 0 and not 24 <= interval <= 720)
                 or type(allow_critical) is not bool):
             return cls(error="Sicherungskonfiguration ungültig.")
+        password=data.get("backup_web_password","")
+        if not isinstance(password,str) or (password and (not 12 <= len(password) <= 128 or
+                len(password.encode("utf-8",errors="replace"))>256 or not password.isprintable() or any(0xD800<=ord(c)<=0xDFFF for c in password))):
+            return cls(error="Kennwort für Sicherungsstart: 12–128 Zeichen, keine Steuerzeichen.")
         if backup_mode and (not mount_enabled or not smart_enabled or test_id
                 or (allow_critical and interval)):
             return cls(error="Sicherung erfordert Mount und SMART, keinen Standby-Einmaltest; kritische Quelle nur manuell.")
         return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
                    source_device.strip(), backup_device.strip(), capacity_hours,
                    smart_enabled, smart_hours, source_power, backup_power, passive_minutes, hold_hours,
-                   standby_enabled, standby_minutes, test_id, backup_mode, request_id, interval, allow_critical)
+                   standby_enabled, standby_minutes, test_id, backup_mode, request_id, interval, allow_critical, password)
 
 
 @dataclass(frozen=True)
@@ -231,14 +237,23 @@ class Monitor:
         phase=backup.get("state","unknown")
         last=backup.get("last_success")
         last_at=last.get("at") if isinstance(last,dict) else None
+        last=last if isinstance(last,dict) else {}
+        fixture_last=backup.get("last_fixture_success")
+        fixture_last=fixture_last if isinstance(fixture_last,dict) else {}
         progress=backup.get("progress")
         progress=progress if isinstance(progress,dict) else {}
         if phase in ACTIVE and not fresh(backup.get("heartbeat_mono"), monotonic(), 180):
             phase="unknown"
         if phase=="success" and mount_status!="mounted":
             phase="unknown"
+        label=LABELS.get(phase,"Sicherungszustand nicht bestätigt")
+        if backup.get("kind")=="fixture":
+            label=("Testdatei-Lauf erfolgreich (keine Nutzdatensicherung)" if phase=="success"
+                   else "Testdatei-Lauf: "+label)
+        elif phase=="success" and backup.get("rescue"):
+            label="Rettungstest erfolgreich geprüft"
         result_dict = {
-            "version": VERSION, "demo": False, "scenario": None,
+            "version": VERSION, "timezone":zone_name(), "demo": False, "scenario": None,
             "mode": "backup_test" if self.config.backup_enabled else "mount_test" if mount_status == "mounted" else "diagnostic",
             "headline": "Sicherungstest" if self.config.backup_enabled else "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
             "message": public_mount_text,
@@ -250,9 +265,12 @@ class Monitor:
             "backup_standby_hold_hours": self.config.backup_standby_hold_hours,
             "standby_minutes": self.config.standby_minutes, "standby_timer_enabled": self.config.standby_timer_enabled,
             "reads": False, "writes": False,
-            "backup_status": ("Rettungstest erfolgreich geprüft" if phase=="success" and backup.get("rescue") else LABELS.get(phase,"Sicherungszustand nicht bestätigt")), "last_backup": last_at,
+            "backup_status": label, "last_backup": last_at,
+            "backup_last_result":{k:last[k] for k in ("files","bytes","verified_files","duration_seconds") if type(last.get(k)) in (int,float) and last[k]>=0},
+            "fixture_last_result":{k:fixture_last[k] for k in ("at","files","bytes","verified_files","duration_seconds","unchanged_linked","deleted_retained","changed_retained") if k in fixture_last},
+            "backup_kind":backup.get("kind"),
             "backup_phase":phase,
-            "backup_progress":{k:v for k,v in progress.items() if k in ("files","bytes","percent","verified_files","verified_bytes","transferred_bytes") and type(v) is int and v>=0},
+            "backup_progress":{k:v for k,v in progress.items() if k in ("files","bytes","percent","verified_files","verified_bytes","transferred_bytes","fixture_generation") and type(v) is int and v>=0},
             "backup_next_at":backup.get("next_at"),
             "roles": roles, "scan_at": result.iso_at or None, "stale": stale,
             "scan_interval_minutes": self.config.scan_interval_minutes,
@@ -285,6 +303,7 @@ class Monitor:
                 "backup_request_id":self.config.backup_request_id,
                 "backup_interval_hours":self.config.backup_interval_hours,
                 "backup_allow_critical_source":self.config.backup_allow_critical_source,
+                "backup_web_configured":bool(self.config.backup_web_password),
                 "selected_devices": {"source": self.config.source_device, "backup": self.config.backup_device},
             })
         return result_dict

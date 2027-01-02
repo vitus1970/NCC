@@ -21,6 +21,7 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   /usr/sbin/smartctl rix,
   /usr/bin/rsync rix,
   /usr/share/smartmontools/** r,
+  /usr/share/zoneinfo/** r,
   /var/lib/smartmontools/** r,
   /etc/smartmontools/** r,
   /etc/passwd r,

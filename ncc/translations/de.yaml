@@ -62,5 +62,8 @@ configuration:
   backup_allow_critical_source:
     name: Kritische Produktiv-HDD für manuellen Rettungstest erlauben
     description: Nur manuell, keine automatische Sicherung. Backup-SMART muss stets gesund sein.
+  backup_web_password:
+    name: Kennwort für Sicherungsstart
+    description: Optional, 12–128 Zeichen, nur für die zwei manuellen Aufträge in der NCC-Administration. Leer = deaktiviert.
 network:
   8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)

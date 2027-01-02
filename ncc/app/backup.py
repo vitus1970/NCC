@@ -180,14 +180,14 @@ def sync_disk(path):
 
 
 def make_snapshot(source, destination, source_uuid, previous, guard, publish, *,
-                  copier=run_rsync, syncer=sync_disk, before_commit=lambda:None):
+                  copier=run_rsync, syncer=sync_disk, before_commit=lambda:None, fixture=False):
     """Publish a new, checked snapshot exclusively. Older snapshots never edited."""
     source, destination = Path(source), Path(destination)
     guard()
     src_dev, dst_dev = source.stat().st_dev, destination.stat().st_dev
     # In production the mount backend additionally verifies both kernel mount IDs.
     root = private_dir(destination / "NCC_Backup", dst_dev)
-    archive = private_dir(root / ("source-" + str(uuid.UUID(source_uuid))), dst_dev)
+    archive = private_dir(root / (("fixture-" if fixture else "source-") + str(uuid.UUID(source_uuid))), dst_dev)
     reference = None
     if previous:
         if not SNAPSHOT.fullmatch(previous):

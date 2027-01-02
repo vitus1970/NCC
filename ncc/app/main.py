@@ -1,4 +1,4 @@
-"""NCC 0.4.0 daemon. Unprivileged HTTP process; no mount or raw block access."""
+"""NCC 0.4.1 daemon. Unprivileged HTTP process; no mount or raw block access."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,8 @@ from urllib.parse import urlsplit, parse_qs
 
 from status import Config, Monitor, demo_view, SCENARIOS
 from dashboard import render, status_text
+from localtime import setup_logging
+from web_control import WebControl, inherited_fd
 
 INGRESS_PEER = "172.30.32.2"
 OPTIONS_FILE = Path("/data/options.json")
@@ -82,7 +84,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
 
 
 def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
-                    demo_scenario: str = "normal"):
+                    demo_scenario: str = "normal", control: WebControl | None = None):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
         server_version = "NCC"
@@ -141,7 +143,9 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
             if parsed.path == "/healthz":
                 return self._send(200, b"alive\n", head=head)
             if parsed.path == "/":
-                return self._send(200, render(self._state(parsed), admin), "text/html; charset=utf-8", head=head)
+                token=control.available() if control and admin and not demo else None
+                requested=admin and not demo and parsed.query=="requested=1"
+                return self._send(200, render(self._state(parsed), admin, control_token=token, requested=requested), "text/html; charset=utf-8", head=head)
             if parsed.path == "/status.txt" and not admin:
                 return self._send(200, status_text(self._state(parsed)), head=head)
             if parsed.path == "/api/status" and not admin:
@@ -162,6 +166,8 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
         def do_POST(self):
             if not self._permitted():
                 return self._send(403, b"Forbidden")
+            if admin and not demo and control and self.path in ("/backup/start","/backup/test"):
+                return self._backup_post()
             if not admin or demo or self.path != "/refresh":
                 return self._send(405, b"Method not allowed")
             # No request input accepted. Refresh reads kernel/udev metadata only.
@@ -180,6 +186,35 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
             threading.Thread(target=monitor.refresh, daemon=True).start()
             return self._send(303, extra={"Location": "./"})
 
+        def _backup_post(self):
+            if (self.headers.get("Sec-Fetch-Site")=="cross-site"
+                    or self.headers.get("Transfer-Encoding")
+                    or self.headers.get_content_type()!="application/x-www-form-urlencoded"):
+                return self._send(400,b"Invalid request")
+            try:
+                lengths=self.headers.get_all("Content-Length",[])
+                if len(lengths)!=1 or not lengths[0].isdigit():
+                    raise ValueError()
+                length=int(lengths[0])
+                if not 1<=length<=1024:
+                    return self._send(413,b"Request too large")
+                raw=self.rfile.read(length)
+                if len(raw)!=length:
+                    raise ValueError()
+                fields=parse_qs(raw.decode("ascii"),strict_parsing=True,errors="strict",max_num_fields=2,keep_blank_values=True)
+                if set(fields)!={"token","password"} or any(len(v)!=1 for v in fields.values()):
+                    raise ValueError()
+                token,password=fields["token"][0],fields["password"][0]
+                if not 1<=len(password)<=128:
+                    raise ValueError()
+            except (ValueError,UnicodeError,TimeoutError,OSError):
+                return self._send(400,b"Invalid request")
+            code=control.submit("backup" if self.path=="/backup/start" else "fixture",token,password)
+            if code==202:
+                return self._send(303,extra={"Location":"../?requested=1"})
+            messages={403:"Kennwort falsch.",409:"Auftrag nicht verfügbar. Bitte Administration neu laden.",429:"Zu viele Versuche. Bitte eine Minute warten.",503:"Auftragskanal nicht verfügbar."}
+            return self._send(code,messages.get(code,"Auftrag abgelehnt.").encode("utf-8"))
+
         def _deny_method(self):
             return self._send(405 if self._permitted() else 403, b"Method not allowed")
 
@@ -189,7 +224,7 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.4.0")
+    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.4.1")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--haos", action="store_true", help="HAOS hardware diagnostics and opt-in backup test")
     group.add_argument("--demo", action="store_true", help="Fictitious data, localhost only")
@@ -203,11 +238,15 @@ def main():
         parser.error("HAOS ports must remain 8099 and 8098")
     if args.admin_port == args.public_port or not all(1024 <= p <= 65535 for p in (args.admin_port, args.public_port)):
         parser.error("Use two different unprivileged ports")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [NCC] %(message)s")
+    setup_logging("NCC")
+    fd=inherited_fd() if args.haos else None
+    control=None
     monitor = None
     if args.haos:
         config = read_config()
         drop_privileges()
+        if fd is not None and config.backup_web_password and not config.error:
+            control=WebControl(fd,config.backup_web_password)
         monitor = Monitor(config)
         monitor.start()
         bind = "0.0.0.0"
@@ -225,7 +264,7 @@ def main():
     signal.signal(signal.SIGINT, halt)
     try:
         for admin, port in [(True, args.admin_port)] + ([(False, args.public_port)] if public else []):
-            handler = handler_factory(admin=admin, demo=args.demo, monitor=monitor, demo_scenario=args.scenario)
+            handler = handler_factory(admin=admin, demo=args.demo, monitor=monitor, demo_scenario=args.scenario, control=control if admin else None)
             server = BoundedHTTPServer((bind, port), handler)
             servers.append(server)
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -237,6 +276,8 @@ def main():
             server.server_close()
         if monitor:
             monitor.close()
+        if fd is not None:
+            os.close(fd)
 
 
 if __name__ == "__main__":

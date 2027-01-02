@@ -1,11 +1,11 @@
 """Server-rendered local web pages. No scripts, external fonts, or requests."""
 from html import escape
-from datetime import datetime
+from localtime import local_time, zone_name
 from status import SCENARIOS
 
 STYLE = """
 :root{color-scheme:dark;--bg:#0e151d;--panel:#17222e;--edge:#293945;--ink:#eef3f6;--muted:#a2b3c2;--teal:#58dfb5;--warn:#ffd180;--red:#ff9292}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1070px;margin:auto;padding:32px 24px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:24px;border-bottom:1px solid var(--edge);margin-bottom:26px}.brand{display:flex;align-items:center;gap:13px}.mark{background:#45cba6;color:#10271f;border-radius:12px;width:48px;height:48px;display:grid;place-items:center;font-size:19px;font-weight:850;letter-spacing:-.08em}h1{font-size:clamp(20px,3vw,26px);margin:0;line-height:1.2;letter-spacing:-.035em}h2{font-size:19px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:15px;margin:0}p{margin:0 0 8px}small,.muted{color:var(--muted);font-size:13px}.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 11px;background:#23333d;color:#d9e3eb;font-size:13px;font-weight:650;white-space:nowrap}.badge:before{content:'';width:8px;height:8px;background:currentColor;border-radius:50%}.ok{color:var(--teal)}.warn{color:var(--warn)}.bad{color:var(--red)}.hero{border:1px solid var(--edge);border-left:4px solid currentColor;background:#17242d;border-radius:12px;padding:20px;margin-bottom:24px}.hero h2{color:inherit;font-size:23px;margin-bottom:4px}.hero p{color:var(--ink)}.hero .muted{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:24px}.card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:20px;min-width:0}.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.number{font-size:clamp(25px,4vw,36px);font-weight:690;letter-spacing:-.04em;margin:15px 0 3px}.bar{height:10px;border-radius:9px;overflow:hidden;background:#354550;margin:12px 0 5px}.bar span{display:block;height:100%;border-radius:9px;background:#45cba6}.bar .weak{background:#e8ae62}.detail{margin-top:16px;border-top:1px solid var(--edge);padding-top:12px}.kv{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--edge)}.kv:last-child{border:0}.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:right;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0 24px}.button,button{display:inline-block;text-decoration:none;background:#273a45;color:var(--ink);border:1px solid #3b515d;padding:9px 13px;border-radius:7px;cursor:pointer;font:inherit}.button:hover,button:hover{background:#344e5b}.button:focus-visible,button:focus-visible{outline:2px solid var(--teal);outline-offset:3px}.active{background:#183c34;border-color:#45cba6;color:var(--teal)}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--edge);vertical-align:top}th{color:var(--muted)}td code{white-space:nowrap;color:#c4e7e2}footer{color:var(--muted);font-size:12px;margin-top:24px}a{color:var(--teal)}ul{padding-left:20px;margin-bottom:0}.demo-banner{color:var(--warn);padding:10px 14px;border:1px dashed #75684e;border-radius:8px;margin-bottom:16px}form{margin:0}.label{font-size:12px;letter-spacing:.045em;font-weight:700;color:var(--muted);text-transform:uppercase}.empty{color:var(--muted);margin:8px 0}.section{margin-bottom:24px}@media (max-width:680px){main{padding:20px 14px 30px}.grid{grid-template-columns:1fr}.card{padding:16px}.brand .mark{width:42px;height:42px}header{align-items:flex-start}.badge{font-size:12px;white-space:normal}.hero h2{font-size:20px}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1070px;margin:auto;padding:32px 24px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:24px;border-bottom:1px solid var(--edge);margin-bottom:26px}.brand{display:flex;align-items:center;gap:13px}.mark{background:#45cba6;color:#10271f;border-radius:12px;width:48px;height:48px;display:grid;place-items:center;font-size:19px;font-weight:850;letter-spacing:-.08em}h1{font-size:clamp(20px,3vw,26px);margin:0;line-height:1.2;letter-spacing:-.035em}h2{font-size:19px;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:15px;margin:0}p{margin:0 0 8px}small,.muted{color:var(--muted);font-size:13px}.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 11px;background:#23333d;color:#d9e3eb;font-size:13px;font-weight:650;white-space:nowrap}.badge:before{content:'';width:8px;height:8px;background:currentColor;border-radius:50%}.ok{color:var(--teal)}.warn{color:var(--warn)}.bad{color:var(--red)}.hero{border:1px solid var(--edge);border-left:4px solid currentColor;background:#17242d;border-radius:12px;padding:20px;margin-bottom:24px}.hero h2{color:inherit;font-size:23px;margin-bottom:4px}.hero p{color:var(--ink)}.hero .muted{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:24px}.card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:20px;min-width:0}.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.number{font-size:clamp(25px,4vw,36px);font-weight:690;letter-spacing:-.04em;margin:15px 0 3px}.bar{height:10px;border-radius:9px;overflow:hidden;background:#354550;margin:12px 0 5px}.bar span{display:block;height:100%;border-radius:9px;background:#45cba6}.bar .weak{background:#e8ae62}.detail{margin-top:16px;border-top:1px solid var(--edge);padding-top:12px}.kv{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--edge)}.kv:last-child{border:0}.kv span:first-child{color:var(--muted)}.kv span:last-child{text-align:right;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0 24px}.button,button{display:inline-block;text-decoration:none;background:#273a45;color:var(--ink);border:1px solid #3b515d;padding:9px 13px;border-radius:7px;cursor:pointer;font:inherit}.button:hover,button:hover{background:#344e5b}.button:focus-visible,button:focus-visible{outline:2px solid var(--teal);outline-offset:3px}.active{background:#183c34;border-color:#45cba6;color:var(--teal)}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--edge);vertical-align:top}th{color:var(--muted)}td code{white-space:nowrap;color:#c4e7e2}footer{color:var(--muted);font-size:12px;margin-top:24px}a{color:var(--teal)}ul{padding-left:20px;margin-bottom:0}.demo-banner{color:var(--warn);padding:10px 14px;border:1px dashed #75684e;border-radius:8px;margin-bottom:16px}form{margin:0}input[type=password]{display:block;margin:6px 0 0;padding:10px;border:1px solid var(--edge);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit;width:min(100%,360px)}.label{font-size:12px;letter-spacing:.045em;font-weight:700;color:var(--muted);text-transform:uppercase}.empty{color:var(--muted);margin:8px 0}.section{margin-bottom:24px}@media (max-width:680px){main{padding:20px 14px 30px}.grid{grid-template-columns:1fr}.card{padding:16px}.brand .mark{width:42px;height:42px}header{align-items:flex-start}.badge{font-size:12px;white-space:normal}.hero h2{font-size:20px}}
 """
 
 
@@ -25,10 +25,13 @@ def capacity(n) -> str:
 def timestamp(value, *, seconds=False) -> str:
     if not value:
         return "Noch nicht gemessen"
-    try:
-        return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M:%S UTC" if seconds else "%d.%m.%Y %H:%M UTC")
-    except (ValueError, TypeError):
-        return "Unbekannt"
+    return local_time(value,seconds=seconds,iso=False)
+
+
+def duration(value):
+    if type(value) not in (int,float) or value<0:
+        return "Nicht erfasst"
+    return f"{value:.2f}".replace(".",",")+" s"
 
 
 def flag(value: bool) -> str:
@@ -239,7 +242,7 @@ def space_card(role: dict, admin: bool) -> str:
             f'<p class="muted">{e(role["message"])}</p>{space}<div class="detail">{extra}</div></section>')
 
 
-def render(state: dict, admin: bool) -> bytes:
+def render(state: dict, admin: bool, *, control_token=None, requested=False) -> bytes:
     mode = state["mode"]
     tone = "ok" if mode == "read_write" else "bad" if mode == "offline" else "warn"
     badge = {"read_write": "Online", "read_only": "Schreibgeschützt", "offline": "Gesperrt",
@@ -257,11 +260,26 @@ def render(state: dict, admin: bool) -> bytes:
               kv("Datensicherung",state["backup_status"])+kv("Letzte erfolgreiche Sicherung",
                   timestamp(state["last_backup"]) if state["last_backup"] else "Keine"))
     if not state["demo"]:
+        last=state.get("backup_last_result",{})
+        if last:
+            access+=kv("Letzte Nutzdatensicherung: Dateien",last.get("files","—"))
+            access+=kv("Letzte Nutzdatensicherung: Umfang",capacity(last.get("bytes")))
+            access+=kv("Letzte Nutzdatensicherung: Dauer",duration(last.get("duration_seconds")))
+        fixture=state.get("fixture_last_result",{})
+        if fixture.get("at"):
+            access+=kv("Letzter Testdatei-Lauf",timestamp(fixture["at"]))
+            access+=kv("Testdatei-Lauf: geprüfte Dateien",fixture.get("verified_files","—"))
+            access+=kv("Testdatei-Lauf: Umfang beider Generationen",capacity(fixture.get("bytes")))
+            access+=kv("Testdatei-Lauf: Dauer",duration(fixture.get("duration_seconds")))
+            if all(fixture.get(k) is True for k in ("unchanged_linked","deleted_retained","changed_retained")):
+                access+=kv("Versionierungstest","Hardlinks, Änderungen und gelöschte Dateien geprüft")
         progress=state.get("backup_progress",{})
+        if "fixture_generation" in progress:
+            access+=kv("Testdatei-Generation",str(progress["fixture_generation"])+" / 2")
         if "percent" in progress:
             access+=kv("Rsync-Fortschritt",str(progress["percent"])+" %")
         if "files" in progress:
-            access+=kv("Dateien im Bestand",str(progress["files"]))+kv("Datenumfang",capacity(progress.get("bytes")))
+            access+=kv("Testdateien im Lauf" if state.get("backup_kind")=="fixture" else "Dateien im Bestand",str(progress["files"]))+kv("Datenumfang",capacity(progress.get("bytes")))
         if "verified_files" in progress:
             access+=kv("SHA-256-geprüfte Dateien",str(progress["verified_files"]))
         if state.get("backup_next_at"):
@@ -274,7 +292,21 @@ def render(state: dict, admin: bool) -> bytes:
                 access+=kv("Sicherungsdiagnose",bd["message"])
             if state.get("backup_allow_critical_source"):
                 access+='<p class="warn">Nur manueller Rettungstest einer kritischen Quelle. Keine Produktivfreigabe.</p>'
-            access+='<p class="muted">Manueller Start: neue Sicherungsnummer in der HA-App-Konfiguration speichern und NCC neu starten. Alte Sicherungsstände werden nie automatisch gelöscht.</p>'
+            if requested:
+                access+='<p class="warn">Auftrag übergeben. Status aktualisieren; Erfolg wird erst nach Prüfung bestätigt.</p>'
+            if control_token:
+                access+=f'''<form method="post" action="backup/start" class="detail">
+                    <input type="hidden" name="token" value="{e(control_token)}">
+                    <label for="backup-password">Kennwort für Sicherungsstart</label>
+                    <input id="backup-password" type="password" name="password" required minlength="12" maxlength="128" autocomplete="current-password">
+                    <div class="actions"><button type="submit">Sicherung starten</button>
+                    <button type="submit" formaction="backup/test">Testdatei-Lauf starten</button></div>
+                    <p class="muted">Testdateien: zwei isolierte Generationen auf der Backup-HDD, keine Änderung der Produktiv-HDD.</p></form>'''
+            elif state.get("backup_web_configured"):
+                access+='<p class="muted">Web-Auftragskanal beschäftigt oder nicht verfügbar. Seite bei Bedarf neu laden.</p>'
+            else:
+                access+='<p class="muted">Für den manuellen Webstart ein Kennwort in der HA-App-Konfiguration festlegen. Alternativ neue Sicherungsnummer speichern und NCC neu starten.</p>'
+            access+='<p class="muted">Alte Sicherungsstände werden nie automatisch gelöscht.</p>' 
     admin_content = ""
     if admin:
         inv = state.get("inventory", [])
@@ -348,15 +380,15 @@ def render(state: dict, admin: bool) -> bytes:
     <h2>Speicher</h2><div class="grid">{cards}</div>
     <section class="card section"><h2>Zugriff und Backup</h2>{access}</section>
     {admin_content}<footer>Prüfintervall {e(state["scan_interval_minutes"])} Minuten ·
-    Anzeige aus dem Zwischenspeicher · Keine Internetdienste</footer></main></body></html>'''.encode("utf-8")
+    Zeitzone: {e(state.get("timezone",zone_name()))} · Anzeige aus dem Zwischenspeicher · Keine Internetdienste</footer></main></body></html>'''.encode("utf-8")
 
 
 def status_text(state: dict) -> bytes:
     lines = ["NCC – NAS Control Center", "SIMULATION" if state["demo"] else "DIAGNOSEVERSION",
              state["headline"], state["message"], "", "Lesezugriff: " + ("erlaubt" if state["reads"] else "gesperrt"),
              "Schreibzugriff: " + ("erlaubt" if state["writes"] else "gesperrt"),
-             "Stand (UTC): " + str(state["scan_at"] or "unbekannt")]
-    lines += ["Datensicherung: "+state["backup_status"],"Letzte erfolgreiche Sicherung: "+str(state.get("last_backup") or "Keine")]
+             "Stand: " + timestamp(state["scan_at"])]
+    lines += ["Datensicherung: "+state["backup_status"],"Letzte erfolgreiche Sicherung: "+(timestamp(state["last_backup"]) if state.get("last_backup") else "Keine")]
     for role in state["roles"]:
         lines += [f'{role["name"]}: {role["message"]}', f'  Freier Speicher: {capacity(role["free_bytes"])}', f'  Messzeit: {timestamp(role["measured_at"])}', f'  SMART: {role["smart"]}', f'  SMART-Messzeit: {timestamp(role.get("smart_at"))}', f'  Energiezustand: {role["power"]}', f'  Letzte Energiezustandsprüfung: {timestamp(role.get("power_at"))}']
         if "standby_observation" in role:

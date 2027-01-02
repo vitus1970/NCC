@@ -1,12 +1,43 @@
-# NCC 0.4.0 – Kontrollierter Datensicherungstest
+# NCC 0.4.1 – Kontrollierter Datensicherungstest
 
 **Keine produktive Dateifreigabe. Schutzmodus eingeschaltet lassen.** Das Update
 ändert keine HAOS-Regeln. Die bisherigen UUIDs, Blockgeräte und Standby-Einstellungen
 bleiben gültig. Neue Funktionen sind standardmäßig deaktiviert.
 
+## Neu in 0.4.1: Test ohne Neustart und lokale Zeit
+
+Bei bereits installierter 0.4.0: Einstellungen unverändert lassen, manuelle
+Sicherungsnummer und Automatik auf 0 setzen. Sicherung aktiviert lassen, Standby-Einmaltest = 0.
+Optional in der HA-App-Konfiguration **Kennwort für Sicherungsstart** festlegen (eigenes
+starkes Kennwort, 12–128 Zeichen; leer = aus), speichern und NCC einmal neu starten.
+In der NCC-Administration unter „Zugriff und Backup“ das Kennwort eingeben, dann:
+
+- **Sicherung starten:** regulärer manueller Lauf, gleiche Schutzregeln wie vorher.
+- **Testdatei-Lauf starten:** ca. 1 MiB synthetische Dateien im privaten Laufzeitverzeichnis,
+  zwei echte Rsync-Generationen unter NCC_Backup/fixture-<Quell-UUID>/ auf der Backup-HDD.
+  Prüft SHA-256, Hardlink unveränderter Datei, gleich große Datei mit gleichem Zeitstempel
+  und geändertem Inhalt sowie Erhalt einer gelöschten Datei im alten Stand. Keine
+  Änderung der Quell-HDD oder ihres Archivs, kein Test der Übertragung echter Quell-Nutzdaten.
+  Die Teststände bleiben erhalten, ältere Stände werden nicht automatisch gelöscht.
+  „Letzte erfolgreiche Sicherung“ bleibt der letzte reguläre Lauf; Testlauf wird separat angezeigt.
+
+Nach Auftragsübergabe ggf. die Seite neu laden (automatische Aktualisierung jede Minute).
+Nur bestätigter Abschluss zählt als Erfolg. Bei Beschäftigung/Fehler kein neuer Auftrag;
+nach Abschluss und mindestens 30 Sekunden erst wieder anfordern. Bei Neustart wird ein
+nicht begonnener Webauftrag verworfen. Beide HDDs werden nur bei tatsächlichem Lauf
+für frisches SMART gezielt geweckt; die regulären Standby-Regeln bleiben erhalten.
+Quelle bleibt RO; nur die Backup-HDD wird während des Auftrags RW. Kritische Quelle
+nur bei aktivierter manueller Rettungsausnahme; Backup muss stets gesund sein.
+
+Zeiten in Oberfläche, Textstatus und neuem Protokoll verwenden die von HA gesetzte Zeitzone
+(z.B. Europe/Berlin, automatische Sommer-/Winterzeit). Diagnose-JSON, Dateinamen und
+persistente Auftragszeiten bleiben UTC. Bei fehlender/ungültiger Zone ist UTC der sichere
+Fallback; alte Protokollzeilen werden nicht umgeschrieben. Dauer wird monoton gemessen;
+0.4.0-Ergebnisse ohne Dauer bleiben ohne Zeitwert.
+
 ## Erster Test auf HAOS
 
-1. Im App-Store auf Version 0.4.0 aktualisieren. Sicherung zunächst ausgeschaltet lassen.
+1. Im App-Store auf Version 0.4.1 aktualisieren. Sicherung zunächst ausgeschaltet lassen.
    Die vorhandene Diagnose mit zwei RO-Mounts, SMART und Standby prüfen.
 2. In NCC → Konfiguration: Nur-Lese-Einbindung, SMART und die beiden korrekten USB-EXT4-UUIDs/
    Geräte unverändert lassen. Backup-Standby-Testnummer = 0.
@@ -26,13 +57,14 @@ bleiben gültig. Neue Funktionen sind standardmäßig deaktiviert.
    NCC neu starten. Die alte Nummer bleibt dauerhaft verbraucht, auch bei Fehler oder Abbruch.
    Eine fehlgeschlagene Sicherung wird nie als Erfolg angezeigt.
 
-## Optionen 0.4.0
+## Optionen 0.4.1
 
 | Schlüssel | Bedeutung | Standard |
 |---|---|---|
 | backup_enabled | Opt-in Testbetrieb | false |
 | backup_request_id | 0 = aus; 1–9999 einmaliger Auftrag | 0 |
 | backup_interval_hours | 0 = aus; 24–720 Stunden zwischen Versuchen | 0 |
+| backup_web_password | Optionales separates Kennwort für Web-Aufträge | leer |
 | backup_allow_critical_source | Nur manueller Rettungstest bei eindeutig kritischer Quelle | false |
 
 Manuelle Aufträge haben Vorrang. Ein aktivierter Zeitplan startet den ersten Versuch,
@@ -48,7 +80,7 @@ Zustand blockiert die Sicherung; „kritische Quelle erlauben“ ist keine autom
 Quelle bleibt immer RO. Nach frischer SMART-Prüfung beider eindeutiger USB-EXT4-Geräte
 wird nur Backup aus- und RW wieder eingehängt; danach synchronisiert, ausgehängt und
 erneut RO eingebunden. Private Namespaces, AppArmor und Blockgeräteidentität bleiben
-zwingend; niemals Schutzmodus abschalten. Der HTTP-Prozess hat keine Schreibsteuerung.
+zwingend; niemals Schutzmodus abschalten. Der HTTP-Prozess hat keine Laufwerks-/Schreibrechte; nur ein eingeschränkter, optionaler Auftragskanal für zwei feste Jobs, mit Kennwort und Einmal-Token. Keine Pfade oder Systembefehle vom Web.
 Rsync läuft ohne Netzwerk in demselben privaten Namespace mit reduzierten Linux-Capabilities.
 
 Unter `NCC_Backup/source-<Quell-UUID>/snapshot-<UTC>-<ID>/` auf der Backup-HDD liegt pro
@@ -289,7 +321,7 @@ keine Rechte erweitert und keine ungeschützten Hardware-Kommandos versucht.
 - Im Log werden die von NCC gestarteten smartctl-Operationen sowie Mount,
   Kapazitätsmessung und Unmount mit Zeitstempeln protokolliert.
   Der nächste geplante frühestmögliche ATA-/SMART-Zugriff und die nächste
-  Kapazitätsmessung werden pro Rolle angezeigt. Alle Zeiten UTC; tatsächliche
+  Kapazitätsmessung werden pro Rolle angezeigt. Anzeige ab 0.4.1 in HA-Zeitzone, gespeicherte Zeiten UTC; tatsächliche
   Ausführung kann bis zum nächsten Prüfzyklus später erfolgen. Der Einmaltest
   kann früher fällig sein, muss aber sichere Voraussetzungen erfüllen.
 - Eine Messung "Aktiv / Idle" nach dem Test beweist nicht, ob die HDD davor
@@ -403,7 +435,7 @@ ein separat opt-in und nur einmalig je unbenutzter Testnummer zulässig.
   oder Selbsttestprotokollen; die Diagnose nutzt -H, -A und -i. Kein smartd-Dienst.
 - SMART-Messzeit und Power-Messzeit getrennt; beim Überspringen im Standby bleibt
   die letzte bekannte Messung sichtbar. Diagnose enthält auch den letzten Versuch
-  und bei Fehlern eine begrenzte Fehlermeldung. Zeitangaben in UTC.
+  und bei Fehlern eine begrenzte Fehlermeldung. JSON-Zeitangaben in UTC, Anzeige in HA-Zeitzone.
 - Nach Wechsel der Gerätegeneration oder nicht bestätigtem Mount werden die
   Hardwaremesswerte nicht als aktuell angezeigt. Keine automatische Neueinbindung.
 - Der Benutzerstatus zeigt nur freigegebene Messwerte, keine UUIDs, seriellen IDs,

@@ -1,5 +1,5 @@
 FROM python:3.12-alpine
-RUN apk add --no-cache smartmontools rsync && test -x /usr/sbin/smartctl && test -x /usr/bin/rsync
+RUN apk add --no-cache smartmontools rsync tzdata && test -x /usr/sbin/smartctl && test -x /usr/bin/rsync
 WORKDIR /opt/ncc
 COPY app/ /opt/ncc/
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
