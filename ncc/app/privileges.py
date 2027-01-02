@@ -21,7 +21,7 @@ def no_new_privs():
     if lib.prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)!=0:
         raise RuntimeError("no_new_privs konnte nicht aktiviert werden.")
 
-def restrict_caps(keep: set[int]):
+def restrict_caps(keep: set[int], *, lock_privileges=True):
     """Drop all unwanted capabilities from bounding, effective and permitted sets.
     Linux AArch64/AMD64 use the v3 capability ABI. No privilege is added.
     """
@@ -57,7 +57,7 @@ def restrict_caps(keep: set[int]):
     after=status_caps()
     if any(after[k] & ~requested for k in ("CapEff","CapPrm","CapBnd","CapInh","CapAmb")):
         raise RuntimeError("Capability-Einschränkung nicht bestätigt.")
-    no_new_privs()
+    if lock_privileges: no_new_privs()
 
 def require_mount_profile():
     current=Path("/proc/self/attr/current").read_text().strip("\x00\n ")

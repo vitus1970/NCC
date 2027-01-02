@@ -12,8 +12,8 @@ configuration:
     name: Benutzerstatus im lokalen Netzwerk
     description: Read-only Statusseite aktivieren; zusätzlich den Netzwerkport 8098 einschalten.
   mount_enabled:
-    name: Nur-Lese-Einbindung aktivieren
-    description: Erst die beiden Blockgeräte und UUIDs bestätigen. Keine produktiven Schreibzugriffe.
+    name: Private Einbindung aktivieren
+    description: Zunächst schreibgeschützt. SMB-Schreibtest benötigt eigene Freigabe.
   source_device:
     name: Blockgerät Produktiv-HDD
     description: USB-Blockgerät passend zur Produktiv-UUID auswählen.
@@ -25,7 +25,7 @@ configuration:
     description: Initial und danach in diesem Intervall; Browser-Anfragen verwenden nur den Cache.
   smart_enabled:
     name: SMART-Überwachung aktivieren
-    description: Nur nach bestätigter Nur-Lese-Einbindung. Keine SMART-Abfrage im Standby.
+    description: Nur nach bestätigter privater Einbindung. Keine SMART-Abfrage im Standby.
   smart_interval_hours:
     name: SMART-Intervall (Stunden)
     description: Initial und danach bei aktiven HDDs; schlafende HDDs werden übersprungen.
@@ -52,7 +52,7 @@ configuration:
     description: "0 = aus; 1–9999 = einmaliger Test pro bisher unbenutzter Nummer. Nach 30 min ruhiger Block-I/O und gesundem SMART; danach konfigurierte Ruhephase ohne ATA-Abfrage."
   backup_enabled:
     name: Datensicherung (Testbetrieb) aktivieren
-    description: Nur die Backup-HDD wird während eines Sicherungslaufs schreibbar. Keine Benutzerfreigabe.
+    description: Backup-HDD nur während Sicherung beschreibbar. SMB separat aktivieren.
   backup_request_id:
     name: Manuelle Sicherungsnummer
     description: 0 = aus; neue Nummer 1–9999 startet einmalig nach NCC-Neustart. Verbrauchte Nummern starten nicht erneut.
@@ -65,5 +65,18 @@ configuration:
   backup_web_password:
     name: Kennwort für Sicherungsstart
     description: Optional, 12–128 Zeichen, nur für die vier manuellen Aufträge in der NCC-Administration. Leer = deaktiviert.
+  smb_enabled:
+    name: SMB3-Dateifreigabe aktivieren
+    description: Ein lokaler Benutzer nccshare; Freigabe NCC. Netzwerkport 1445 separat einschalten.
+  smb_write_enabled:
+    name: SMB-Schreibtest aktivieren
+    description: Standard aus; nur bei bestätigtem SMART, Backup-Speicher und erfolgreicher Nutzdatensicherung.
+  smb_development_uuid:
+    name: Entwicklungs-Ausnahme für kritische Produktiv-HDD (UUID)
+    description: Nur für wertlose Testdaten. Exakte Produktiv-UUID eingeben; leer = keine Ausnahme. Backup nie ausgenommen.
+  smb_password:
+    name: SMB-Kennwort (Benutzer nccshare)
+    description: Eigenes Kennwort mit 12–128 druckbaren ASCII-Zeichen, nicht das HA- oder Sicherungskennwort.
 network:
   8098/tcp: Optionale Benutzer-Statusseite (nur lokales Netzwerk)
+  1445/tcp: SMB3 lokal (Host-Port 1445 oder 445; kein Internet)

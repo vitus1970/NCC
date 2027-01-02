@@ -1,4 +1,4 @@
-"""Private mount primitives; only the explicitly authorized backup role can be writable."""
+"""Private mount primitives; source RW only for the explicitly enabled SMB service."""
 from __future__ import annotations
 
 import ctypes
@@ -103,13 +103,13 @@ def parse_mountinfo(text: str) -> list[MountInfo]:
 
 
 def verify_mount(entries: list[MountInfo], target: Path, binding: Binding,
-                 expected_id: int | None = None, *, writable=False) -> MountInfo:
+                 expected_id: int | None = None, *, writable=False, allow_source_write=False) -> MountInfo:
     found = [m for m in entries if m.target == str(target)]
     if len(found) != 1:
         raise MountError("Mount fehlt oder Mountpunkt ist mehrfach belegt.")
     m = found[0]
     wanted, forbidden = ("rw", "ro") if writable else ("ro", "rw")
-    if writable and target != MOUNT_ROOT / "backup":
+    if writable and target != MOUNT_ROOT / "backup" and not (allow_source_write and target == MOUNT_ROOT / "source"):
         raise MountError("Schreib-Mount nur am privaten Backup-Ziel erlaubt.")
     if (m.major_minor != binding.major_minor or m.filesystem != "ext4"
             or m.root != "/" or not (REQUIRED_FLAGS - {"ro"} | {wanted}) <= m.options
@@ -119,11 +119,11 @@ def verify_mount(entries: list[MountInfo], target: Path, binding: Binding,
     return m
 
 
-def capacity_values(fs) -> dict:
+def capacity_values(fs, *, writable=False) -> dict:
     unit = fs.f_frsize or fs.f_bsize
     if (type(unit) is not int or unit <= 0 or fs.f_blocks <= 0
             or not 0 <= fs.f_bavail <= fs.f_bfree <= fs.f_blocks
-            or not fs.f_flag & os.ST_RDONLY):
+            or bool(fs.f_flag & os.ST_RDONLY) == writable):
         raise MountError("Dateisystem-Kapazität oder Read-only-Flag nicht plausibel.")
     return {"total_bytes": fs.f_blocks * unit, "free_bytes": fs.f_bavail * unit,
             "used_bytes": (fs.f_blocks - fs.f_bfree) * unit,
@@ -140,8 +140,9 @@ class Mounted:
 
 
 class LinuxBackend:
-    """Root helper only. Fixed mounts in separate namespaces; only backup may be RW."""
-    def __init__(self):
+    """Root helper only. Fixed mounts in separate namespaces; RW only for authorized roles."""
+    def __init__(self, *, allow_source_write=False):
+        self.allow_source_write=allow_source_write
         self.lib = ctypes.CDLL(None, use_errno=True)
         self.lib.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
                                   ctypes.c_ulong, ctypes.c_char_p]
@@ -216,8 +217,8 @@ class LinuxBackend:
     def mount(self, role: str, binding: Binding, selection: str, *, writable=False) -> Mounted:
         if not self.isolated or role not in ("source", "backup"):
             raise MountError("Einbindungsumgebung nicht freigegeben.")
-        if writable and role != "backup":
-            raise MountError("Produktiv-HDD darf niemals schreibbar eingebunden werden.")
+        if writable and role != "backup" and not (role=="source" and self.allow_source_write):
+            raise MountError("Produktiv-HDD nicht für SMB-Schreibtest freigegeben.")
         path = self.selected_path(binding, selection)
         target = MOUNT_ROOT / role
         st = target.lstat()
@@ -239,7 +240,7 @@ class LinuxBackend:
             # Record ownership immediately, including if post-verification fails.
             self.pending_targets.append(target)
             self._fd_identity(fd, binding)
-            info = verify_mount(self.entries(), target, binding, writable=writable)
+            info = verify_mount(self.entries(), target, binding, writable=writable, allow_source_write=self.allow_source_write)
             mounted = Mounted(role, binding, target, info.mount_id, writable)
             self.owned.append(mounted)
             self.pending_targets.remove(target)
@@ -250,7 +251,7 @@ class LinuxBackend:
     def verify(self, mounted: Mounted, binding: Binding):
         if mounted.binding != binding:
             raise MountError("Laufwerksidentität hat sich geändert.")
-        return verify_mount(self.entries(), mounted.target, binding, mounted.mount_id, writable=mounted.writable)
+        return verify_mount(self.entries(), mounted.target, binding, mounted.mount_id, writable=mounted.writable, allow_source_write=self.allow_source_write)
 
     def measure(self, mounted: Mounted) -> dict:
         self.verify(mounted, mounted.binding)
@@ -261,7 +262,7 @@ class LinuxBackend:
             st = os.fstat(fd)
             if f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}" != mounted.binding.major_minor:
                 raise MountError("Mountpunkt zeigt auf ein anderes Dateisystem.")
-            values = capacity_values(os.fstatvfs(fd))
+            values = capacity_values(os.fstatvfs(fd), writable=mounted.writable)
             self.verify(mounted, mounted.binding)
             return values
         finally:

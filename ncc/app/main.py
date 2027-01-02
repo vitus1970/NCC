@@ -1,4 +1,4 @@
-"""NCC 0.4.2 daemon. Unprivileged HTTP process; no mount or raw block access."""
+"""NCC 0.5.0 daemon. Unprivileged HTTP process; no mount or raw block access."""
 from __future__ import annotations
 
 import argparse
@@ -225,7 +225,7 @@ def handler_factory(*, admin: bool, demo: bool, monitor: Monitor | None,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.4.2")
+    parser = argparse.ArgumentParser(description="NCC – NAS Control Center 0.5.0")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--haos", action="store_true", help="HAOS hardware diagnostics and opt-in backup test")
     group.add_argument("--demo", action="store_true", help="Fictitious data, localhost only")

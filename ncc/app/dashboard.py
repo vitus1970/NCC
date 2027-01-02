@@ -228,7 +228,7 @@ def space_card(role: dict, admin: bool) -> str:
         if role.get("smart_attempt_at"):
             extra += kv("Letzter SMART-Versuch",timestamp(role["smart_attempt_at"]))
         if "mount_state" in role:
-            extra += kv("Einbindung", {"mounted":"Nur-Lese-Mount bestätigt","disabled":"Deaktiviert","starting":"Prüfung läuft","error":"Fehler","unknown":"Nicht bestätigt","stopped":"Beendet"}.get(role["mount_state"],"Nicht bestätigt"))
+            extra += kv("Einbindung", {"mounted":"SMB-Schreibmount bestätigt" if role.get("mount_writable") else "Nur-Lese-Mount bestätigt","disabled":"Deaktiviert","starting":"Prüfung läuft","error":"Fehler","unknown":"Nicht bestätigt","stopped":"Beendet"}.get(role["mount_state"],"Nicht bestätigt"))
         partition = role.get("partition")
         if partition:
             extra += kv("Gerät", "/dev/" + partition["name"]) + kv("UUID", partition["uuid"])
@@ -294,6 +294,14 @@ def render(state: dict, admin: bool, *, control_token=None, requested=False) -> 
               kv("Datensicherung",state["backup_status"])+kv("Letzte erfolgreiche Sicherung",
                   timestamp(state["last_backup"]) if state["last_backup"] else "Keine"))
     if not state["demo"]:
+        if state.get("smb_enabled"):
+            access+=kv("SMB3",state.get("smb_message","Nicht bestätigt"))
+            if state.get("smb_development"):
+                access+=('<p class="warn">ENTWICKLUNG: SMART-Ausnahme nur für diese Produktiv-UUID. '
+                         'Keine wichtigen Daten ablegen. Sicherung zeitversetzt, kein RAID1.</p>')
+            if admin:
+                access+=kv("Freigabe / Benutzer","NCC / nccshare")
+                access+=kv("Netzwerkport","1445 (in HA zugewiesener Host-Port)")
         last=state.get("backup_last_result",{})
         if last:
             access+=kv("Letzte Nutzdatensicherung: Dateien",last.get("files","—"))

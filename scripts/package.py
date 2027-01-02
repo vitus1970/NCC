@@ -7,7 +7,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ("config.yaml", "apparmor.txt", "Dockerfile", ".dockerignore",
-         "README.md", "DOCS.md", "DESIGN.md", "CHANGELOG.md")
+         "README.md", "DOCS.md", "DESIGN.md", "CHANGELOG.md", "smb_entry.c")
 
 
 def package(test_log: Path) -> Path:

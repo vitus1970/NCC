@@ -88,6 +88,10 @@ def checked_capacity(record, config, matches, now: float) -> tuple[str, str, dic
             return "error", "Laufwerksgeneration nicht mehr bestätigt.", {}
         if row.get("binding") != binding or type(row.get("mount_id")) is not int or row["mount_id"] <= 0:
             return "error", "Laufwerks- oder Mount-Identität geändert.", {}
+        writable=row.get("writable",False)
+        if type(writable) is not bool or (writable and (role!="source" or
+                not getattr(config,"smb_enabled",False) or not getattr(config,"smb_write_enabled",False))):
+            return "error","Unzulässiger Schreibmount.",{}
         if not fresh(row.get("measured_mono"), now,
                      config.capacity_interval_hours * 3600 + config.scan_interval_minutes * 60 + 120):
             return "unknown", "Speicherplatzmessung veraltet.", {}
@@ -99,4 +103,4 @@ def checked_capacity(record, config, matches, now: float) -> tuple[str, str, dic
                 or not isinstance(row.get("measured_at"), str)):
             return "unknown", "Speicherplatzmessung nicht plausibel.", {}
         output[role] = dict(zip(keys, values)) | {"measured_at": row["measured_at"]}
-    return "mounted", "Beide HDDs schreibgeschützt eingebunden und gemessen.", output
+    return "mounted", ("Produktiv-HDD im SMB-Schreibtest, Backup schreibgeschützt." if roles["source"].get("writable") else "Beide HDDs schreibgeschützt eingebunden und gemessen."), output

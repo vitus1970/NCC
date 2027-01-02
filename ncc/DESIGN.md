@@ -235,3 +235,17 @@ Rohgrößenvergleich, keine Schreib-/Formatieroperation und kein API-Zugriff
 zur Änderung der Supervisor-Konfiguration. Spätere Migration muss die
 Quell-UUID/Archivlinie und echte Nutzdaten, unabhängige Sicherung, SMART,
 Kapazität, Quarantäne sowie sichere Umschalt- und Rückfallstrategie prüfen.
+
+
+## 0.5.0 – Begrenzter SMB-Entwicklungsbetrieb
+
+Der Mountworker gibt die Quelle nur bei expliziter Schreiboption, bestätigter
+Sicherung und aktueller Laufwerksgesundheit frei. NCC_Data ist das einzige
+SMB-Verzeichnis (festes unprivilegiertes Dateikonto). Samba wird nach Eintritt
+in die ursprüngliche Container-Netzwerk-Namespace ohne Hardware-Capabilities
+in ein AppArmor-Unterprofil gestartet; ein fester Entry-Point setzt NNP vor
+exec. Der Root-Mountworker benötigt im SMB-Modus den erlaubten Profilwechsel
+und setzt NNP erst im SMB-Kind nach dem Wechsel. Andere Hardwareprozesse
+bleiben netzwerkisoliert. Vor dem Backup wird Samba vollständig beendet und
+auf zwei RO-Mounts gewechselt. Bei Fehler bleibt die Sperre bis zu einem
+erfolgreichen regulären Backup erhalten. Kein kontinuierliches Spiegeln.

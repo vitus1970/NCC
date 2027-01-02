@@ -19,7 +19,7 @@ from backup_job import LABELS, ACTIVE
 from replacement import plan as replacement_plan
 from localtime import zone_name
 
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 SCENARIOS = {
     "mount": "Nur-Lese-Test",
     "normal": "Normalbetrieb",
@@ -57,6 +57,16 @@ class Config:
     backup_interval_hours: int = 0
     backup_allow_critical_source: bool = False
     backup_web_password: str = field(default="", repr=False)
+
+    smb_enabled: bool = False
+    smb_write_enabled: bool = False
+    smb_development_uuid: str = ""
+    smb_password: str = field(default="", repr=False)
+
+    def development_override(self):
+        return bool(self.smb_enabled and self.smb_write_enabled and self.smb_development_uuid
+                    and normalize_uuid(self.smb_development_uuid) == normalize_uuid(self.source_uuid)
+                    and normalize_uuid(self.source_uuid))
 
     def power_interval(self, role: str) -> int:
         return self.source_power_interval_minutes if role == "source" else self.backup_power_interval_minutes
@@ -116,10 +126,27 @@ class Config:
         if backup_mode and (not mount_enabled or not smart_enabled or test_id
                 or (allow_critical and interval)):
             return cls(error="Sicherung erfordert Mount und SMART, keinen Standby-Einmaltest; kritische Quelle nur manuell.")
+        smb_enabled=data.get("smb_enabled",False)
+        smb_write=data.get("smb_write_enabled",False)
+        dev_uuid=data.get("smb_development_uuid","")
+        smb_password=data.get("smb_password","")
+        if (type(smb_enabled) is not bool or type(smb_write) is not bool or
+                not isinstance(dev_uuid,str) or (dev_uuid and not normalize_uuid(dev_uuid)) or
+                not isinstance(smb_password,str) or (smb_password and
+                (not 12 <= len(smb_password) <= 128 or not smb_password.isascii()
+                 or not smb_password.isprintable()))):
+            return cls(error="SMB-Konfiguration ungültig; Kennwort 12–128 druckbare ASCII-Zeichen.")
+        if smb_enabled and (not mount_enabled or not smart_enabled or not backup_mode or not smb_password):
+            return cls(error="SMB erfordert Mount, SMART, Sicherung und eigenes Kennwort.")
+        if smb_write and not smb_enabled:
+            return cls(error="SMB-Schreibtest benötigt aktivierte SMB-Freigabe.")
+        if smb_enabled and dev_uuid and normalize_uuid(dev_uuid)!=normalize_uuid(source):
+            return cls(error="Entwicklungs-UUID passt nicht zur Produktiv-HDD; Ausnahme nicht übernommen.")
         return cls(source.strip(), backup.strip(), minutes, enabled, "", mount_enabled,
                    source_device.strip(), backup_device.strip(), capacity_hours,
                    smart_enabled, smart_hours, source_power, backup_power, passive_minutes, hold_hours,
-                   standby_enabled, standby_minutes, test_id, backup_mode, request_id, interval, allow_critical, password)
+                   standby_enabled, standby_minutes, test_id, backup_mode, request_id, interval, allow_critical, password,
+                   smb_enabled, smb_write, dev_uuid.strip(), smb_password)
 
 
 @dataclass(frozen=True)
@@ -204,7 +231,7 @@ class Monitor:
         a, b = match_pair(self.config.source_uuid, self.config.backup_uuid, inv)
         if stale:
             a = b = Match("unknown", "Gerätezustand nicht aktuell.")
-        # No client file services in 0.4.0, even during backup.
+        # One-way SMB telemetry; no filesystem commands from HTTP.
         record = self.mount_reader() if self.config.mount_enabled else {}
         mount_status, mount_detail, capacities = checked_capacity(record, self.config, (a,b), monotonic())
         smart_record = self.smart_reader() if self.config.smart_enabled and self.config.mount_enabled else {}
@@ -218,14 +245,30 @@ class Monitor:
             "stopped": "Einbindungsprozess beendet.",
             "backup_running": "Sicherung aktiv. Quelle bleibt schreibgeschützt. Keine Dateifreigaben."
         }.get(mount_status, "Einbindungszustand nicht bestätigt.")
+        from smb_service import read_smb
+        smb=read_smb() if self.config.smb_enabled else {}
+        smb_valid=(self.config.smb_enabled and mount_status=="mounted"
+                   and smb.get("pair")==[self.config.source_uuid,self.config.backup_uuid]
+                   and fresh(smb.get("heartbeat_mono"),monotonic(),20))
+        smb_mode=smb.get("state","off") if smb_valid else "off"
+        source_rw=record.get("roles",{}).get("source",{}).get("writable") is True if mount_status=="mounted" else False
+        reads=smb_valid and smb_mode in ("ro","rw")
+        writes=bool(reads and smb_mode=="rw" and source_rw and self.config.smb_write_enabled
+                    and smb.get("writable") is True)
+        if smb_mode=="rw" and not writes: reads=False
+        smb_message=(str(smb.get("message",""))[:300] if smb_valid else
+                     "SMB nicht bestätigt / gesperrt." if self.config.smb_enabled else "SMB deaktiviert.")
+        if self.config.smb_enabled and mount_status=="mounted":
+            public_mount_text=smb_message
         roles = []
         for role, m in (("source", a), ("backup", b)):
             roles.append({
                 "role": role, "name": ROLE_NAMES[role], "state": m.state,
-                "message": ("UUID und privater Nur-Lese-Mount bestätigt." if role in capacities
+                "message": (("UUID und privater SMB-Schreibmount bestätigt." if role=="source" and source_rw else "UUID und privater Nur-Lese-Mount bestätigt.") if role in capacities
                             else m.message if admin else public_match_message(m.state)),
                 "total_bytes": None, "free_bytes": None, "measured_at": None,
                 "mount_state": mount_status if m.state == "detected" else "unconfirmed",
+                "mount_writable":role=="source" and source_rw,
                 **capacities.get(role, {}),
                 "power": "Nicht abgefragt", "smart": "Nicht geprüft",
                 **smart_roles.get(role, {}),
@@ -269,8 +312,8 @@ class Monitor:
             label="Rettungstest erfolgreich geprüft"
         result_dict = {
             "version": VERSION, "timezone":zone_name(), "demo": False, "scenario": None,
-            "mode": "backup_test" if self.config.backup_enabled else "mount_test" if mount_status == "mounted" else "diagnostic",
-            "headline": "Sicherungstest" if self.config.backup_enabled else "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
+            "mode": ("read_write" if writes else "read_only" if reads else "offline") if self.config.smb_enabled else "backup_test" if self.config.backup_enabled else "mount_test" if mount_status == "mounted" else "diagnostic",
+            "headline": ("SMB-Entwicklungsbetrieb" if writes else "SMB – nur Lesen" if reads else "SMB gesperrt") if self.config.smb_enabled else "Sicherungstest" if self.config.backup_enabled else "Nur-Lese-Einbindung" if mount_status == "mounted" else "Diagnosebetrieb",
             "message": public_mount_text,
             "mount_state": mount_status, "capacity_interval_hours": self.config.capacity_interval_hours,
             "smart_state": smart_state, "smart_interval_hours": self.config.smart_interval_hours,
@@ -279,7 +322,9 @@ class Monitor:
             "passive_io_interval_minutes": self.config.passive_io_interval_minutes,
             "backup_standby_hold_hours": self.config.backup_standby_hold_hours,
             "standby_minutes": self.config.standby_minutes, "standby_timer_enabled": self.config.standby_timer_enabled,
-            "reads": False, "writes": False,
+            "reads": bool(reads), "writes": writes,
+            "smb_enabled":self.config.smb_enabled, "smb_message":smb_message,
+            "smb_development":self.config.development_override(),
             "backup_status": label, "last_backup": last_at,
             "backup_last_result":{k:last[k] for k in ("files","bytes","verified_files","duration_seconds") if type(last.get(k)) in (int,float) and last[k]>=0},
             "fixture_last_result":{k:fixture_last[k] for k in ("at","files","bytes","verified_files","duration_seconds","unchanged_linked","deleted_retained","changed_retained") if k in fixture_last},
@@ -310,7 +355,11 @@ class Monitor:
                 "non_usb_partitions_excluded": sum(not p.is_usb and p.device_type == "partition" for p in inv.partitions),
                 "non_usb_devices_excluded": sum(not p.is_usb for p in inv.partitions),
                 "public_status_enabled": self.config.public_status_enabled,
-                "real_file_services": False,
+                "real_file_services": bool(reads),
+                "smb_configured":self.config.smb_enabled,
+                "smb_write_configured":self.config.smb_write_enabled,
+                "smb_username":"nccshare" if self.config.smb_enabled else None,
+                "smb_password_configured":bool(self.config.smb_password),
                 "mount_enabled": self.config.mount_enabled,
                 "mount_detail": mount_detail,
                 "mount_checked_at": record.get("checked_at") if isinstance(record, dict) else None,

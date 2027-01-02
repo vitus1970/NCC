@@ -1,7 +1,7 @@
 # NCC – NAS Control Center
 
 Öffentliches Entwicklungsrepository für ein schlankes NAS-Add-on für Home Assistant OS
-auf dem Raspberry Pi 5. Aktueller Stand: **0.4.2** (opt-in Sicherungs-Testversion).
+auf dem Raspberry Pi 5. Aktueller Stand: **0.5.0** (opt-in SMB-Entwicklungstest).
 Die Versionsnummer des Add-ons wird in [ncc/config.yaml](ncc/config.yaml) gepflegt.
 
 ## Stand und Sicherheit
@@ -15,14 +15,15 @@ Die Versionsnummer des Add-ons wird in [ncc/config.yaml](ncc/config.yaml) gepfle
 - Getrennte Power-Intervalle (je 24 h), konfigurierbare Ruhephase beim Standby-Test (12 h).
 - Optionaler, standardmäßig deaktivierter Einmal-Standby-Test ausschließlich für die Backup-HDD.
 - Optionaler inkrementeller Rsync-Sicherungstest mit SHA-256, geschützten älteren Ständen und
-  manuellen oder zeitgesteuerten Läufen. Quelle stets RO; Backup nur während des Laufs RW.
+  manuellen oder zeitgesteuerten Läufen. Quelle während der Sicherung RO; Backup nur während des Laufs RW.
 - Lokale Zeitanzeige aus der HA-Zeitzone, manueller Sicherungsstart in der Administration und
   isolierter Testdatei-Lauf mit zwei Generationen (keine Änderung der Quelle).
 - Isolierter Wiederherstellungstest beider Testgenerationen mit unabhängig erwarteten SHA-256-
   Sollinhalten. Beide HDDs bleiben RO; Kopien nur im privaten Laufzeitverzeichnis.
 - Ausführbarer Sperrlogik-Selbsttest (simulierte, gemeinsame Prüfregeln; keine Hardwarezugriffe),
   zeitliche Zuordnung eigener Sicherungs-/Restore-Aufträge und passive Austauschplanung.
-- SMB, FTP, produktive Schreibfreigabe, Nutzdaten-Wiederherstellung und echte Migration sind noch nicht implementiert.
+- Optionaler SMB3-Schreibtest mit eigener Zugangskontrolle, UUID-gebundener Ausnahme und Sperre bei Sicherungsfehlern.
+- FTP, Mehrbenutzerverwaltung, produktive Freigabe, Nutzdaten-Wiederherstellung und echte Migration sind noch nicht implementiert.
 - Neue Optionen sind standardmäßig deaktiviert. Details und Testablauf: [ncc/DOCS.md](ncc/DOCS.md).
 - Der Betrieb bleibt lokal; GitHub wird ausschließlich für Entwicklung, Tests und Bereitstellung verwendet.
 - Installation und Updates über den Home-Assistant-App-/Add-on-Store; Hardwaretests und Update-Freigabe bleiben manuell.
