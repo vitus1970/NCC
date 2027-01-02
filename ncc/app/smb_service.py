@@ -34,7 +34,7 @@ def publish_smb(state, message, pair, *, writable=False, development=False):
                  "development":development,"heartbeat_mono":time.monotonic(),
                  "checked_at":iso_now()},SMB_STATE)
 
-def write_gate(cfg, bindings, record, measured, data, now):
+def write_gate(cfg, bindings, record, measured, data, now, job_health=None):
     """No disk commands. Fail closed on missing/currently blocked or stale health."""
     if not cfg.smb_enabled or not cfg.smb_write_enabled:
         return "Schreibtest nicht aktiviert."
@@ -50,8 +50,17 @@ def write_gate(cfg, bindings, record, measured, data, now):
     for role in ("source","backup"):
         row=rows.get(role)
         if (not isinstance(row,dict) or row.get("binding")!=asdict(bindings[role])
-                or row.get("blocked") is True
-                or not fresh(row.get("smart_mono"),now,cfg.smart_interval_hours*7200)):
+                or row.get("blocked") is True):
+            return "SMART nicht bestätigt: "+role
+        # A regular backup also takes a complete hardware measurement. Prefer
+        # a newer in-process result, but never override a blocked monitor.
+        candidate=(job_health or {}).get(role,{})
+        if (isinstance(candidate,dict) and candidate.get("binding")==asdict(bindings[role])
+                and fresh(candidate.get("smart_mono"),now,cfg.smart_interval_hours*7200)
+                and (not fresh(row.get("smart_mono"),now,cfg.smart_interval_hours*7200)
+                     or candidate["smart_mono"]>row["smart_mono"])):
+            row=candidate
+        if not fresh(row.get("smart_mono"),now,cfg.smart_interval_hours*7200):
             return "SMART nicht bestätigt: "+role
         try:
             values=row.get("values") if isinstance(row.get("values"),dict) else {}
@@ -286,7 +295,8 @@ class SmbService:
             self.close()
             self.latch()
             raise MountError("SMB-Prozess unerwartet beendet.")
-        reason=write_gate(self.cfg,bindings,self.smart(),self.worker.measured,self.controller.data,self.clock())
+        reason=write_gate(self.cfg,bindings,self.smart(),self.worker.measured,self.controller.data,self.clock(),
+                          self.controller.fresh_health if isinstance(self.controller.fresh_health,dict) else {})
         if self.mode=="rw" and reason:
             # Close active sessions immediately; require a new real verified backup
             # even if a transient SMART failure disappears afterwards.

@@ -1,6 +1,7 @@
 """Job controller used only by the isolated, root mount process."""
 from __future__ import annotations
 from datetime import datetime, timezone
+from dataclasses import asdict
 import logging
 from time import monotonic, time
 from backup import BackupError, make_snapshot, MAX_RUN
@@ -45,6 +46,7 @@ class Controller:
             self.data.update(state="interrupted", message="Vorheriger Lauf wurde nicht abgeschlossen.", ended_at=iso_now())
             self.store.save(self.data)
         self.before_job=None
+        self.fresh_health={}
         self.started = None
         self.last_publish = -1.0
         self.emit(force=True)
@@ -108,6 +110,10 @@ class Controller:
             r=self.runner.run("backup_full", binding, selection)
             self.worker.verify_pair()
             result[role]={"level":r.level,"values":r.values,"at":iso_now()}
+            # Volatile, generation-bound: never reuse monotonic timestamps after restart.
+            if self.cfg.smb_enabled:
+                self.fresh_health[role]={"binding":asdict(binding),"level":r.level,
+                                         "values":r.values,"smart_mono":monotonic()}
             self.data["health"]=result
             self.emit(force=True)
             if check_health(role,r.level,r.values,(manual and self.cfg.backup_allow_critical_source) or self.cfg.development_override()):
@@ -132,7 +138,7 @@ class Controller:
                 kind=web_kind
             if kind:
                 if self.inbox: self.inbox.pause()
-                if self.before_job: self.before_job(kind)
+                if self.before_job and kind!="policy_test": self.before_job(kind)
                 self.run(kind)
 
     def run(self, kind):

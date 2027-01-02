@@ -66,6 +66,8 @@ profile ncc flags=(attach_disconnected,mediate_deleted) {
   /run/udev/** r,
   /sys/** r,
   /proc/** r,
+  # nsfs renders an opened container network namespace as an attached path.
+  /net:\[[0-9]*\] r,
   /dev/** r,
   /dev/null rw,
   /dev/urandom r,
